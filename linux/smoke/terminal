@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d "${XDG_RUNTIME_DIR}/halves.XXXXXXXX")
+trap 'rm -f "$tmp/report" "$tmp/status"; rmdir "$tmp"' EXIT
+case "$XDG_CURRENT_DESKTOP" in
+    COSMIC) set -- cosmic-term -e ;;
+    Hyprland) set -- foot -T "Halves" ;;
+    *) exit 1 ;;
+esac
+"$@" sh -c '"$1" "$2/smoke/keys.py" terminal > "$3/report" 2>&1; echo "$?" > "$3/status"' sh "$PYTHON" "$PWD" "$tmp"
+cat "$tmp/report"
+exit "$(cat "$tmp/status")"

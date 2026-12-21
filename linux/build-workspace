@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+cp "$(pkg-config --variable=pkgdatadir wayland-protocols)/staging/ext-workspace/ext-workspace-v1.xml" "$out/ext.xml"
+curl -fsSL https://raw.githubusercontent.com/pop-os/cosmic-protocols/7410f60f26c711ee4b69e42453cb913fbfeb1922/unstable/cosmic-workspace-unstable-v2.xml -o "$out/cosmic.xml"
+for name in ext cosmic; do
+    wayland-scanner client-header "$out/$name.xml" "$out/$name.h"
+    wayland-scanner private-code "$out/$name.xml" "$out/$name.c"
+done
+cc -O2 -Wall -Werror -I"$out" workspace.c "$out/ext.c" "$out/cosmic.c" $(pkg-config --cflags --libs wayland-client) -o workspace

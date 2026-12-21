@@ -1,19 +1,36 @@
 # Halves
 
-Press ⌘ and an arrow key to snap the focused window to the left, right, top, or bottom half of its display.
+Use ⌘←, ⌘→, ⌘↑ and ⌘↓ to place the focused window on the left, right, top or bottom of the display.
 
-[Download Halves for Apple silicon](https://github.com/joedeleeuw/halves/releases/latest/download/Halves.zip) · macOS 27 or later
+## Mac
 
-Unzip Halves, move it to Applications, and open it. Turn on **Halves** in **System Settings → Privacy & Security → Accessibility** so it can move and resize windows.
+Open Halves on Apple silicon with macOS 27 or later. Allow **Halves** in **System Settings → Privacy & Security → Accessibility**. Click the menu bar icon to pick a mode. Right-click for the same choices by name, **Open at Login** and **Quit Halves**.
 
-<img src="images/switch.png" width="112" height="52" alt="Halves menu with the keyboard selected and the split window on the right">
+- **Keyboard** gives ⌘ and the arrows back to your apps.
+- **Snap** moves just the focused window. This is the default.
+- **Auto** tiles ordinary resizable windows on each display. Snap one left and the next window opens on the right. A third splits the right side. Drag a window out to float it, then snap it to rejoin. Resize a shared edge to adjust the split.
 
-Click the menu bar icon and choose the split window to enable snapping. This takes over ⌘←, ⌘→, ⌘↑, and ⌘↓ in every app. Choose the keyboard to get text navigation back. Right-click the menu bar icon for **Open at Login** and **Quit Halves**.
+Run one automatic tiler at a time. Auto uses the macOS Accessibility API and the private `_AXUIElementGetWindow` symbol to match windows on the visible desktop.
 
-With [Spaceman](https://github.com/anomalyco/spaceman) running, Halves floats the window you snap and leaves automatic tiling on for the others. Press ⌥⇧Space to return it to the layout if you use Spaceman’s default shortcuts.
+With Xcode and Rust installed, `./build.sh` signs with an Apple Development identity and opens the app in `~/Applications`. Run `cargo build --release --locked && smoke/run.sh` with Halves quit and the terminal granted Accessibility. The smoke limits placement to its own temporary windows.
 
-## Build
+Use `./build.sh --release <notary-profile>` with Homebrew Rust, a Developer ID Application certificate and a saved notarytool profile to produce a notarized app and ZIP in `build/release`.
 
-With Xcode and Rust installed, run `./build.sh` to build, sign with an Apple Development identity, and launch a local copy in `~/Applications`.
+## Linux
 
-For distribution, run `./build.sh --release <notary-profile>` with Homebrew Rust, a Developer ID Application certificate, and a saved notarytool keychain profile. The signed and notarized ZIP files go in `build/release`.
+Run `./linux/install` as your desktop user in a Wayland session on x86-64 COSMIC or Hyprland 0.57. The installer needs Python 3, systemd user services, keyboard read access and permission to write to `/dev/uinput`. COSMIC also needs curl, a C compiler, pkg-config, wayland-scanner, Wayland client headers and wayland-protocols.
+
+Halves installs a checksum-verified [xremap](https://github.com/xremap/xremap) binary under `~/.local/share/halves`. It saves and disables Toshy startup entries. Run `halves restore` to stop Halves and restore the previous services and login entries.
+
+Use the Command key on Apple and Adv360 Pro keyboards, or Alt on a PC keyboard. Copy and paste use Ctrl+C and Ctrl+V in desktop apps and Ctrl+Shift+C and Ctrl+Shift+V in terminals. Physical Ctrl+C still interrupts a terminal command.
+
+| Command | What changes |
+| --- | --- |
+| `halves status` | Shows the current shortcut mode. |
+| `halves keyboard` | Restores Mac-style line and document navigation. Other keyboard shortcuts stay active. |
+| `halves snap` | Floats and sizes the selected window on Hyprland. Sets visible COSMIC workspaces to floating and uses the desktop's Super+Alt+arrow Move bindings. |
+| `halves auto` | Returns the selected window to Hyprland tiling on the next Command+arrow. Enables tiling on visible COSMIC workspaces. Arrows move tiles using the desktop's layout. |
+
+COSMIC controls how successive directional moves combine. Its default bindings may differ from Super+Alt+arrow. Halves leaves workspace settings alone at login.
+
+The Linux smokes use a private virtual keyboard with exclusive output capture. Set `PYTHON` to a Python interpreter with evdev and run `linux/smoke/run` (requires GTK 3 and PyGObject) and `linux/smoke/terminal` (COSMIC Terminal or foot). On Hyprland, `linux/smoke/hypr` checks terminal shortcuts and geometry in a separate nested session.

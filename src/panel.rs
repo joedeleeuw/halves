@@ -1,10 +1,11 @@
+use crate::window::Mode;
 use crate::{Halves, handles};
 use rune::{
     Color, Cx, El, Key, KeyPolicy, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
     SystemMaterial, col, el, row,
 };
 
-pub const SIZE: (f32, f32) = (112., 52.);
+pub const SIZE: (f32, f32) = (158., 52.);
 const INK: Color = Color {
     r: 0.02,
     g: 0.02,
@@ -12,7 +13,7 @@ const INK: Color = Color {
     a: 1.,
 };
 
-pub fn spec() -> OverlaySpec<bool> {
+pub fn spec() -> OverlaySpec<Mode> {
     OverlaySpec::new("Halves", SIZE, view)
         .options(OverlayOptions {
             input: OverlayInput::All,
@@ -78,7 +79,20 @@ fn split(ink: Color) -> El {
         .child(el().absolute(0., 0.).size(9., 14.).radius(2.).fill(ink))
 }
 
-fn choice(active: bool, enabled: bool, label: &'static str, icon: fn(Color) -> El) -> El {
+fn tiles(ink: Color) -> El {
+    row()
+        .size(19., 14.)
+        .gap(2.)
+        .child(el().size(8., 14.).radius(2.).fill(ink))
+        .child(
+            col()
+                .gap(2.)
+                .child(el().size(9., 6.).radius(1.5).fill(ink))
+                .child(el().size(9., 6.).radius(1.5).fill(ink)),
+        )
+}
+
+fn choice(active: Mode, enabled: Mode, label: &'static str, icon: fn(Color) -> El) -> El {
     let selected = active == enabled;
     el().key(label)
         .size(44., 30.)
@@ -90,31 +104,31 @@ fn choice(active: bool, enabled: bool, label: &'static str, icon: fn(Color) -> E
         .help(label)
         .checked(selected)
         .child(icon(INK.alpha(if selected { 0.86 } else { 0.32 })))
-        .on_press(move |_: &mut bool| {
+        .on_press(move |_: &mut Mode| {
             handles()
                 .app
                 .update(move |app: &mut Halves, _| app.choose(enabled));
         })
 }
 
-fn view(active: &bool, _: &mut Cx<bool>) -> El {
+fn view(active: &Mode, _: &mut Cx<Mode>) -> El {
     let pill = el()
         .key("selection")
-        .absolute(if *active { 49. } else { 3. }, 3.)
+        .absolute(3. + 46. * (*active as i32 as f32), 3.)
         .size(44., 30.)
         .radius(15.)
         .fill(Color::WHITE)
         .shadow(1., 1.5, INK.alpha(0.10))
         .motion(rune::tok::motion::SNAPPY);
     let capsule = row()
-        .size(96., 36.)
+        .size(142., 36.)
         .padding(3.)
         .gap(2.)
         .radius(18.)
         .system_material(SystemMaterial::Glass)
         .child(
             el().absolute(0., 0.)
-                .size(96., 36.)
+                .size(142., 36.)
                 .radius(18.)
                 .fill(Color {
                     r: 0.86,
@@ -126,15 +140,21 @@ fn view(active: &bool, _: &mut Cx<bool>) -> El {
         .child(pill)
         .child(choice(
             *active,
-            false,
-            "Use ⌘ + arrows for text navigation",
+            Mode::Keyboard,
+            "Keyboard · Use ⌘ + arrows for text navigation",
             keyboard,
         ))
         .child(choice(
             *active,
-            true,
-            "Use ⌘ + arrows to snap windows",
+            Mode::Snap,
+            "Snap · Move only the focused window",
             split,
+        ))
+        .child(choice(
+            *active,
+            Mode::Auto,
+            "Auto · Tile windows around the selected half",
+            tiles,
         ));
     el().w_full().h_full().center().child(capsule)
 }

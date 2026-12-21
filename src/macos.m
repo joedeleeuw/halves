@@ -1,6 +1,19 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 
+extern AXError _AXUIElementGetWindow(AXUIElementRef window, CGWindowID *number);
+
+typedef struct {
+    void *element;
+    CGWindowID number;
+    CGDirectDisplayID display;
+    CGRect area;
+    CGRect frame;
+    bool focused;
+} Window;
+
+typedef void (*Visitor)(void *, Window);
+
 static id attribute(AXUIElementRef element, CFStringRef key) {
     CFTypeRef object = NULL;
     AXUIElementCopyAttributeValue(element, key, &object);
@@ -8,88 +21,256 @@ static id attribute(AXUIElementRef element, CFStringRef key) {
 }
 
 static id focusedWindow(pid_t pid) {
+    if (pid <= 0)
+        return nil;
     id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
     return attribute((__bridge AXUIElementRef)app, kAXFocusedWindowAttribute);
+}
+
+bool remains_focused(AXUIElementRef window) {
+    pid_t pid = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+    return [focusedWindow(pid) isEqual:(__bridge id)window];
 }
 
 static bool readFrame(AXUIElementRef window, CGRect *frame) {
     id position = attribute(window, kAXPositionAttribute);
     id size = attribute(window, kAXSizeAttribute);
     return position && size &&
-        AXValueGetValue((__bridge AXValueRef)position, kAXValueCGPointType, &frame->origin) &&
-        AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &frame->size);
+           AXValueGetValue((__bridge AXValueRef)position, kAXValueCGPointType, &frame->origin) &&
+           AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &frame->size);
 }
 
-bool capture_window(pid_t *pid, CGRect *area, void **retained) {
-    *pid = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
-    if (*pid <= 0) return false;
-    id focused = focusedWindow(*pid);
-    if (!focused) return false;
-    AXUIElementRef window = (__bridge AXUIElementRef)focused;
-    Boolean resizable = false;
-    CGRect frame;
-    if ([attribute(window, CFSTR("AXFullScreen")) boolValue] ||
-        AXUIElementIsAttributeSettable(window, kAXSizeAttribute, &resizable) != kAXErrorSuccess ||
-        !resizable || !readFrame(window, &frame)) return false;
-
+static bool locate(AXUIElementRef element, Window *window) {
+    Boolean resizable = false, movable = false;
+    if ([attribute(element, CFSTR("AXFullScreen")) boolValue] ||
+        [attribute(element, kAXMinimizedAttribute) boolValue] ||
+        ![attribute(element, kAXSubroleAttribute) isEqual:(__bridge NSString *)kAXStandardWindowSubrole] ||
+        AXUIElementIsAttributeSettable(element, kAXSizeAttribute, &resizable) != kAXErrorSuccess ||
+        AXUIElementIsAttributeSettable(element, kAXPositionAttribute, &movable) != kAXErrorSuccess ||
+        !resizable || !movable || !readFrame(element, &window->frame))
+        return false;
     CGFloat top = NSScreen.screens.firstObject.frame.size.height;
-    frame.origin.y = top - CGRectGetMaxY(frame);
     CGFloat best = 0;
     for (NSScreen *screen in NSScreen.screens) {
-        CGRect overlap = CGRectIntersection(frame, screen.frame);
+        CGRect bounds = screen.frame;
+        bounds.origin.y = top - CGRectGetMaxY(bounds);
+        CGRect overlap = CGRectIntersection(window->frame, bounds);
         CGFloat pixels = CGRectGetWidth(overlap) * CGRectGetHeight(overlap);
-        if (pixels > best) {
-            best = pixels;
-            *area = screen.visibleFrame;
-            area->origin.y = top - CGRectGetMaxY(*area);
+        if (pixels <= best)
+            continue;
+        best = pixels;
+        window->display = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+        window->area = screen.visibleFrame;
+        window->area.origin.y = top - CGRectGetMaxY(window->area);
+    }
+    return best > 0;
+}
+
+static bool eligible(pid_t pid) {
+    pid_t scope = (pid_t)[NSUserDefaults.standardUserDefaults integerForKey:@"HalvesOnlyPID"];
+    return pid != getpid() && (!scope || scope == pid);
+}
+
+void collect_windows(void *snapshot, bool focusOnly, Visitor visit) {
+    @autoreleasepool {
+        pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+        id focused = eligible(front) ? focusedWindow(front) : nil;
+        if (focusOnly) {
+            Window window = {.focused = true};
+            if (focused && locate((__bridge AXUIElementRef)focused, &window)) {
+                window.element = (__bridge_retained void *)focused;
+                visit(snapshot, window);
+            }
+            return;
+        }
+        NSMutableDictionary<NSNumber *, NSMutableSet *> *visible = [NSMutableDictionary dictionary];
+        NSArray *windows =
+            CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
+        for (NSDictionary *entry in windows) {
+            NSNumber *pid = entry[(__bridge NSString *)kCGWindowOwnerPID];
+            if ([entry[(__bridge NSString *)kCGWindowLayer] intValue] || !eligible(pid.intValue))
+                continue;
+            NSNumber *number = entry[(__bridge NSString *)kCGWindowNumber];
+            visit(snapshot, (Window){.number = number.unsignedIntValue});
+            if (![entry[(__bridge NSString *)kCGWindowIsOnscreen] boolValue])
+                continue;
+            if (!visible[pid])
+                visible[pid] = [NSMutableSet set];
+            [visible[pid] addObject:number];
+        }
+        for (NSNumber *pid in visible) {
+            NSRunningApplication *running =
+                [NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
+            if (!running || running.hidden ||
+                running.activationPolicy != NSApplicationActivationPolicyRegular)
+                continue;
+            id app = CFBridgingRelease(AXUIElementCreateApplication(pid.intValue));
+            for (id item in attribute((__bridge AXUIElementRef)app, kAXWindowsAttribute)) {
+                AXUIElementRef element = (__bridge AXUIElementRef)item;
+                Window window = {.focused = [focused isEqual:item]};
+                if (_AXUIElementGetWindow(element, &window.number) != kAXErrorSuccess ||
+                    ![visible[pid] containsObject:@(window.number)] || !locate(element, &window))
+                    continue;
+                window.element = (__bridge_retained void *)item;
+                visit(snapshot, window);
+            }
         }
     }
-    if (best == 0) return false;
-    *retained = (__bridge_retained void *)focused;
-    return true;
 }
 
-static bool isFocused(AXUIElementRef window, pid_t pid) {
-    return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid &&
-        [focusedWindow(pid) isEqual:(__bridge id)window];
-}
-
-bool matches_window(AXUIElementRef window, pid_t pid, CGWindowID number) {
-    if (!isFocused(window, pid)) return false;
-    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, number));
-    NSDictionary *bounds = windows.firstObject[(__bridge NSString *)kCGWindowBounds];
-    CGRect screenFrame, axFrame;
-    return bounds && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &screenFrame) &&
-        readFrame(window, &axFrame) && CGRectEqualToRect(CGRectIntegral(screenFrame), CGRectIntegral(axFrame));
-}
-
-static bool writeAttribute(AXUIElementRef window, CFStringRef key, AXValueType type, const void *measurement) {
+static bool writeAttribute(AXUIElementRef window, CFStringRef key, AXValueType type,
+                           const void *measurement) {
     id object = CFBridgingRelease(AXValueCreate(type, measurement));
     return AXUIElementSetAttributeValue(window, key, (__bridge CFTypeRef)object) == kAXErrorSuccess;
 }
 
-bool place_window(AXUIElementRef window, pid_t pid, CGRect target, bool right, bool bottom) {
-    if (!isFocused(window, pid)) return false;
-    CGRect actual;
-    if (!writeAttribute(window, kAXSizeAttribute, kAXValueCGSizeType, &target.size) ||
-        !readFrame(window, &actual)) return false;
-    CGPoint origin = target.origin;
-    if (right) origin.x = CGRectGetMaxX(target) - actual.size.width;
-    if (bottom) origin.y = CGRectGetMaxY(target) - actual.size.height;
-    if (!writeAttribute(window, kAXPositionAttribute, kAXValueCGPointType, &origin)) return false;
-    return CGSizeEqualToSize(actual.size, target.size) ||
-        writeAttribute(window, kAXSizeAttribute, kAXValueCGSizeType, &target.size);
+bool place_window(AXUIElementRef window, CGRect target, CGRect *actual) {
+    if (!CGSizeEqualToSize(target.size, actual->size) &&
+        !writeAttribute(window, kAXSizeAttribute, kAXValueCGSizeType, &target.size))
+        return false;
+    if (!CGPointEqualToPoint(target.origin, actual->origin) &&
+        !writeAttribute(window, kAXPositionAttribute, kAXValueCGPointType, &target.origin))
+        return false;
+    if (!readFrame(window, actual))
+        return false;
+    if (actual->size.width < target.size.width || actual->size.height < target.size.height) {
+        if (!writeAttribute(window, kAXSizeAttribute, kAXValueCGSizeType, &target.size))
+            return false;
+        return readFrame(window, actual);
+    }
+    return true;
 }
 
-const char *spaceman_path(void) {
-    NSRunningApplication *app = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"anomaly.spaceman"].firstObject;
-    return [app.bundleURL URLByAppendingPathComponent:@"Contents/MacOS/spaceman"].fileSystemRepresentation;
+static NSMutableDictionary<NSNumber *, id> *observers;
+static void (*refreshLayout)(bool);
+static id mouseUp;
+static bool scheduled;
+static bool edited;
+static bool pending;
+
+static void queueLayout(bool manual) {
+    if (!refreshLayout)
+        return;
+    pending = true;
+    edited |= manual;
+    if (scheduled || (NSEvent.pressedMouseButtons & 1))
+        return;
+    scheduled = true;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      scheduled = false;
+      if (!refreshLayout || (NSEvent.pressedMouseButtons & 1))
+          return;
+      pending = false;
+      bool drag = edited;
+      edited = false;
+      refreshLayout(drag);
+    });
+}
+
+static void changed(__unused AXObserverRef observer, __unused AXUIElementRef element, CFStringRef name,
+                    __unused void *context) {
+    if (CFEqual(name, kAXWindowMovedNotification) || CFEqual(name, kAXWindowResizedNotification)) {
+        if (NSEvent.pressedMouseButtons & 1)
+            edited = true;
+        return;
+    }
+    queueLayout(false);
+}
+
+static void attach(NSRunningApplication *app) {
+    pid_t pid = app.processIdentifier;
+    if (!observers || !eligible(pid) || app.activationPolicy != NSApplicationActivationPolicyRegular ||
+        observers[@(pid)])
+        return;
+    AXObserverRef observer;
+    if (AXObserverCreate(pid, changed, &observer) != kAXErrorSuccess)
+        return;
+    id owner = CFBridgingRelease(AXUIElementCreateApplication(pid));
+    CFStringRef names[] = {kAXWindowCreatedNotification,       kAXUIElementDestroyedNotification,
+                           kAXWindowMiniaturizedNotification,  kAXWindowDeminiaturizedNotification,
+                           kAXWindowMovedNotification,         kAXWindowResizedNotification,
+                           kAXFocusedWindowChangedNotification};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        AXObserverAddNotification(observer, (__bridge AXUIElementRef)owner, names[i], NULL);
+    }
+    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes);
+    observers[@(pid)] = CFBridgingRelease(observer);
+}
+
+static void detach(NSNumber *pid) {
+    AXObserverRef observer = (__bridge AXObserverRef)observers[pid];
+    if (!observer)
+        return;
+    CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes);
+    [observers removeObjectForKey:pid];
+}
+
+void watch_windows(bool enabled, void (*refresh)(bool)) {
+    if (enabled == (refreshLayout != NULL))
+        return;
+    refreshLayout = enabled ? refresh : NULL;
+    edited = false;
+    pending = false;
+    if (!enabled) {
+        for (NSNumber *pid in observers.allKeys)
+            detach(pid);
+        observers = nil;
+        if (mouseUp)
+            [NSEvent removeMonitor:mouseUp];
+        mouseUp = nil;
+        return;
+    }
+    observers = [NSMutableDictionary dictionary];
+    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications)
+        attach(app);
+    mouseUp =
+        [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged
+                                               handler:^(NSEvent *event) {
+                                                 if (event.type == NSEventTypeLeftMouseDragged)
+                                                     edited = true;
+                                                 else if (edited || pending)
+                                                     queueLayout(edited);
+                                               }];
+    queueLayout(false);
 }
 
 void observe_activation(void (*refresh)(void)) {
-    [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidActivateApplicationNotification
-        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) { refresh(); }];
+    NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
+    for (NSString *name in @[
+             NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
+             NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidHideApplicationNotification,
+             NSWorkspaceDidUnhideApplicationNotification, NSWorkspaceActiveSpaceDidChangeNotification,
+             NSWorkspaceDidWakeNotification
+         ]) {
+        [center addObserverForName:name
+                            object:nil
+                             queue:NSOperationQueue.mainQueue
+                        usingBlock:^(NSNotification *note) {
+                          if ([name isEqual:NSWorkspaceDidActivateApplicationNotification])
+                              refresh();
+                          if (!refreshLayout)
+                              return;
+                          NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+                          if (app && !eligible(app.processIdentifier))
+                              return;
+                          if ([name isEqual:NSWorkspaceDidTerminateApplicationNotification])
+                              detach(@(app.processIdentifier));
+                          else if (app)
+                              attach(app);
+                          queueLayout(false);
+                        }];
+    }
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                                                    object:nil
+                                                     queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(__unused NSNotification *note) {
+                                                  queueLayout(false);
+                                                }];
 }
 
-bool is_paused(void) { return [NSUserDefaults.standardUserDefaults boolForKey:@"paused"]; }
-void set_paused(bool paused) { [NSUserDefaults.standardUserDefaults setBool:paused forKey:@"paused"]; }
+int saved_mode(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults registerDefaults:@{@"HalvesMode" : @1}];
+    return (int)[defaults integerForKey:@"HalvesMode"];
+}
+void store_mode(int mode) { [NSUserDefaults.standardUserDefaults setInteger:mode forKey:@"HalvesMode"]; }

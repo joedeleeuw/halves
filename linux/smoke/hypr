@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+case "${1:-}" in
+    check)
+        test -S "$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock"
+        trap 'hyprctl dispatch "hl.dsp.exit()" >/dev/null' EXIT
+        export XDG_CURRENT_DESKTOP=Hyprland
+        exec >"$XDG_RUNTIME_DIR/report" 2>&1
+        smoke/terminal
+        foot -T Halves python3 "$PWD/smoke/geometry.py" || { cat "$XDG_RUNTIME_DIR/geometry"; exit 1; }
+        cat "$XDG_RUNTIME_DIR/geometry"
+        test -e "$XDG_RUNTIME_DIR/placed"
+        touch "$XDG_RUNTIME_DIR/passed"
+        exit ;;
+esac
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+unset DISPLAY HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK DBUS_SESSION_BUS_ADDRESS
+export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/share"
+export XDG_CACHE_HOME="$tmp/cache" XDG_STATE_HOME="$tmp/state" HYPRLAND_NO_CRASHREPORTER=1
+ulimit -c 0
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
+cat > "$tmp/halves.lua" <<EOF
+hl.config({animations={enabled=false},general={border_size=0,gaps_in=0,gaps_out=0}})
+hl.on("hyprland.start",function() hl.exec_cmd("$PWD/smoke/hypr check") end)
+EOF
+dbus-run-session -- Hyprland -c "$tmp/halves.lua" >"$tmp/hypr.log" 2>&1 || true
+if [ -e "$tmp/report" ]; then cat "$tmp/report"; else tail -n 12 "$tmp"/*.log "$tmp"/hypr/*/hyprland.log; fi
+test -e "$tmp/passed"

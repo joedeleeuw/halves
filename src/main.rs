@@ -1,3 +1,4 @@
+mod layout;
 mod panel;
 mod window;
 
@@ -10,18 +11,17 @@ use rune::{
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use window::{Desktop, Mode};
+
 const ACCESS: Permission = Permission::Accessibility;
-const ACTIVE: &str = "Halves — ⌘ + arrows snap windows";
 
 unsafe extern "C" {
     fn observe_activation(refresh: extern "C" fn());
-    fn is_paused() -> bool;
-    fn set_paused(paused: bool);
 }
 
 struct Handles {
     app: AppHandle<Halves>,
-    panel: OverlayHandle<bool>,
+    panel: OverlayHandle<Mode>,
 }
 
 static HANDLES: OnceLock<Handles> = OnceLock::new();
@@ -35,9 +35,11 @@ struct Halves {
     keys: Vec<ShortcutId>,
     showing: bool,
     granted: bool,
+    mode: Mode,
+    desktop: Desktop,
 }
 
-fn icon(active: bool) -> TrayIcon {
+fn icon(mode: Mode) -> TrayIcon {
     let mut pixels = vec![0u8; 36 * 28 * 4];
     for y in 0i32..28 {
         for x in 0i32..36 {
@@ -46,10 +48,10 @@ fn icon(active: bool) -> TrayIcon {
             let distance = dx.hypot(dy);
             let inside = (distance - 3.).clamp(0., 1.);
             let outside = (7. - distance).clamp(0., 1.);
-            let bar = if active {
-                x <= 17
-            } else {
-                (17..=18).contains(&x)
+            let bar = match mode {
+                Mode::Keyboard => false,
+                Mode::Snap => x <= 17,
+                Mode::Auto => (16..=18).contains(&x) || (x >= 18 && (13..=15).contains(&y)),
             };
             pixels[((y * 36 + x) * 4 + 3) as usize] =
                 (255. * outside * if bar { 1. } else { inside }) as u8;
@@ -62,7 +64,7 @@ fn icon(active: bool) -> TrayIcon {
 
 impl Halves {
     fn new() -> Self {
-        let spec = TraySpec::new("com.joedeleeuw.halves", "Halves", icon(false));
+        let spec = TraySpec::new("com.joedeleeuw.halves", "Halves", icon(Mode::Keyboard));
         let tray = Tray::new(spec, |event| {
             handles().app.update(move |app, _| app.event(event));
         })
@@ -72,6 +74,8 @@ impl Halves {
             keys: Vec::new(),
             showing: false,
             granted: false,
+            mode: Mode::current(),
+            desktop: Desktop::default(),
         }
     }
 
@@ -80,6 +84,14 @@ impl Halves {
         if !self.granted {
             commands.push(TrayItem::action("access", "Allow Accessibility Access…"));
         }
+        for (id, name, mode) in [
+            ("keyboard", "Keyboard", Mode::Keyboard),
+            ("snap", "Snap", Mode::Snap),
+            ("auto", "Auto", Mode::Auto),
+        ] {
+            commands.push(TrayItem::check(id, name, self.mode == mode));
+        }
+        commands.push(TrayItem::Separator);
         commands.push(TrayItem::check(
             "login",
             "Open at Login",
@@ -96,8 +108,8 @@ impl Halves {
                 .app
                 .register_shortcut(chord.parse()?, move |app, _| {
                     app.hide();
-                    match half.snap() {
-                        Ok(()) => app.tray.set_tooltip(ACTIVE),
+                    match app.desktop.update(app.mode, Some(half), false) {
+                        Ok(()) => app.tray.set_tooltip(app.mode.label()),
                         Err(error) => app.report(error),
                     }
                 })?;
@@ -117,13 +129,11 @@ impl Halves {
 
     fn sync(&mut self) {
         self.granted = privacy::status(ACCESS).is_granted();
-        let enabled = self.granted && !unsafe { is_paused() };
-        let mut title = if !self.granted {
+        let enabled = self.granted && self.mode != Mode::Keyboard;
+        let mut title = if !self.granted && self.mode != Mode::Keyboard {
             "Halves needs Accessibility access"
-        } else if enabled {
-            ACTIVE
         } else {
-            "Halves — shortcuts paused"
+            self.mode.label()
         };
         if !enabled {
             self.disable();
@@ -134,7 +144,15 @@ impl Halves {
             title = "Halves could not register ⌘ + arrows";
             eprintln!("{error}");
         }
-        let active = !self.keys.is_empty();
+        let active = if self.keys.is_empty() {
+            Mode::Keyboard
+        } else {
+            self.mode
+        };
+        unsafe { window::watch_windows(active == Mode::Auto, retile) };
+        if active != Mode::Auto {
+            self.desktop = Desktop::default();
+        }
         self.tray
             .set_icon(icon(active))
             .expect("Could not update the Halves icon");
@@ -147,11 +165,12 @@ impl Halves {
         eprintln!("{title}");
     }
 
-    fn choose(&mut self, enabled: bool) {
-        unsafe { set_paused(!enabled) };
+    fn choose(&mut self, mode: Mode) {
+        self.mode = mode;
+        mode.save();
         self.sync();
         self.hide();
-        if enabled && !self.granted {
+        if mode != Mode::Keyboard && !self.granted {
             self.open_access();
         }
     }
@@ -186,6 +205,9 @@ impl Halves {
             }
             TrayEvent::MenuOpened => self.hide(),
             TrayEvent::Menu(id) => match id.as_str() {
+                "keyboard" => self.choose(Mode::Keyboard),
+                "snap" => self.choose(Mode::Snap),
+                "auto" => self.choose(Mode::Auto),
                 "access" => self.open_access(),
                 "login" => {
                     match login_item::set_enabled(!login_item::status().is_enabled()) {
@@ -215,6 +237,17 @@ impl Halves {
     }
 }
 
+extern "C" fn retile(manual: bool) {
+    handles().app.update(move |app, _| {
+        if app.mode == Mode::Auto && !app.keys.is_empty() {
+            match app.desktop.update(Mode::Auto, None, manual) {
+                Ok(()) => app.tray.set_tooltip(app.mode.label()),
+                Err(err) => app.report(err),
+            }
+        }
+    });
+}
+
 extern "C" fn check_access() {
     handles().app.update(|app, _| {
         if app.granted != privacy::status(ACCESS).is_granted() {
@@ -230,7 +263,7 @@ fn main() {
     .accessory()
     .windowless()
     .keep_running();
-    let panel = app.overlay(panel::spec(), false);
+    let panel = app.overlay(panel::spec(), Mode::Keyboard);
     HANDLES
         .set(Handles {
             app: app.handle(),
@@ -241,7 +274,10 @@ fn main() {
     handles().app.update(|app, _| {
         unsafe { observe_activation(check_access) };
         app.sync();
-        if !app.granted {
+        if !app.granted
+            && app.mode != Mode::Keyboard
+            && !std::env::args().any(|s| s == "-HalvesOnlyPID")
+        {
             privacy::request(ACCESS, |_| check_access());
         }
     });

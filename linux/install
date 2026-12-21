@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+import hashlib
+import io
+import json
+import os
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+from pathlib import Path
+
+HOME = Path.home()
+SOURCE = Path(__file__).resolve().parent
+ROOT = HOME / ".local/share/halves"
+BIN = HOME / ".local/bin/halves"
+SETTINGS = HOME / ".config/halves"
+AUTOSTART = HOME / ".config/autostart"
+UNITS = HOME / ".config/systemd/user"
+BACKUP = HOME / ".local/state/halves"
+STATE = BACKUP / "toshy.json"
+SERVICE = "halves.service"
+TRAY = "app-Toshy_Tray@autostart.service"
+DIGEST = {
+    "hypr": "dc6f220379322cb28d0a24d7447e7da548f826b93776d12c30f937c06c07cbe1",
+    "cosmic": "f707760589bb7c3f18ae28bef23ce68833cbf832d4b5e017084efdc167d03192",
+}
+
+
+def system(*args):
+    subprocess.run(["systemctl", "--user", *args], check=True)
+
+
+def active(unit, verb="is-active"):
+    return (
+        subprocess.run(
+            ["systemctl", "--user", verb, "--quiet", unit], check=False
+        ).returncode
+        == 0
+    )
+
+
+def engine(wm):
+    url = f"https://github.com/xremap/xremap/releases/download/v0.15.21/xremap-linux-x86_64-{wm}.zip"
+    archive = urllib.request.urlopen(url).read()
+    if hashlib.sha256(archive).hexdigest() != DIGEST[wm]:
+        raise SystemExit("xremap archive checksum mismatch")
+    executable = zipfile.ZipFile(io.BytesIO(archive)).read("xremap")
+    with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+        binary = Path(tmp) / "xremap"
+        binary.write_bytes(executable)
+        binary.chmod(0o755)
+        binary.replace(ROOT / "xremap")
+
+
+def prepare():
+    if os.getuid() == 0 or not os.access("/dev/uinput", os.W_OK):
+        raise SystemExit(
+            "Run as the desktop user with read access to keyboards and write access to /dev/uinput."
+        )
+    if not active("graphical-session.target"):
+        raise SystemExit("Start the Wayland desktop before installing Halves.")
+    if BIN.exists() and BIN.resolve() != ROOT / "halves":
+        raise SystemExit(f"{BIN} belongs to another program")
+    if (UNITS / SERVICE).exists() and not STATE.exists():
+        raise SystemExit(f"{UNITS / SERVICE} already exists")
+    for folder in (ROOT, SETTINGS, BACKUP, UNITS, BIN.parent):
+        folder.mkdir(parents=True, exist_ok=True)
+    if SOURCE != ROOT:
+        for name in (
+            "halves",
+            "hypr.lua",
+            "build-workspace",
+            "workspace.c",
+            SERVICE,
+            "install",
+        ):
+            shutil.copy2(SOURCE / name, ROOT / name)
+    app = runpy.run_path(str(ROOT / "halves"))
+    wm = app["desktop"]()
+    if wm == "cosmic":
+        subprocess.run([ROOT / "build-workspace"], check=True)
+        current = subprocess.check_output(
+            [ROOT / "workspace", "status"], text=True
+        ).splitlines()
+        initial = "auto" if all(mode == "auto" for mode in current) else "snap"
+    else:
+        subprocess.run(["hyprctl", "version"], check=True, stdout=subprocess.DEVNULL)
+        initial = "snap"
+    engine(wm)
+    mode = SETTINGS / "mode"
+    if not mode.exists():
+        mode.write_text(initial + "\n")
+    with tempfile.NamedTemporaryFile(suffix=".yml", mode="w") as check:
+        json.dump(app["config"](wm, mode.read_text().strip()), check)
+        check.flush()
+        subprocess.run([ROOT / "xremap", "--validate-config", check.name], check=True)
+    if not BIN.is_symlink():
+        BIN.symlink_to(ROOT / "halves")
+    shutil.copy2(ROOT / SERVICE, UNITS / SERVICE)
+
+
+def snapshot():
+    services = sorted(unit.name for unit in UNITS.glob("toshy-*.service"))
+    return {
+        "units": services,
+        "enabled": [unit for unit in services if active(unit, "is-enabled")],
+        "running": [unit for unit in services if active(unit)],
+        "tray": active(TRAY),
+        "desktop": [
+            entry.name
+            for entry in AUTOSTART.glob("Toshy*.desktop")
+            if "Hidden=true" not in entry.read_text().splitlines()
+        ],
+    }
+
+
+def guard(unit):
+    return UNITS / (unit + ".d") / "halves.conf"
+
+
+def restore():
+    state = json.loads(STATE.read_text())
+    system("disable", "--now", SERVICE)
+    for unit in state["units"]:
+        guard(unit).unlink(missing_ok=True)
+    for name in state["desktop"]:
+        saved = BACKUP / name
+        if saved.exists() or saved.is_symlink():
+            saved.replace(AUTOSTART / name)
+    (UNITS / SERVICE).unlink(missing_ok=True)
+    system("daemon-reload")
+    if state["enabled"]:
+        system("enable", *state["enabled"])
+    if state["running"]:
+        system("start", *state["running"])
+    if state["tray"]:
+        system("start", TRAY)
+    STATE.unlink()
+    print("Previous shortcuts restored")
+
+
+def switch():
+    if not STATE.exists():
+        STATE.write_text(json.dumps(snapshot()))
+    state = json.loads(STATE.read_text())
+    try:
+        for unit in state["units"]:
+            dropin = guard(unit)
+            dropin.parent.mkdir(exist_ok=True)
+            dropin.write_text(
+                "[Unit]\nConditionPathExists=!%h/.local/state/halves/toshy.json\n"
+            )
+        if active(TRAY):
+            system("stop", TRAY)
+        for name in state["desktop"]:
+            entry = AUTOSTART / name
+            if entry.exists() and not (BACKUP / name).exists():
+                entry.rename(BACKUP / name)
+        system("daemon-reload")
+        if state["enabled"]:
+            system("disable", *state["enabled"])
+        if state["units"]:
+            system("stop", *state["units"])
+        system("enable", SERVICE)
+        system("restart", SERVICE)
+        subprocess.run(["udevadm", "settle"], check=True)
+        devices = subprocess.check_output(
+            [ROOT / "xremap", "--list-devices"], text=True
+        )
+        if "Halves Keyboard" not in devices or "XWayKeyz" in devices:
+            raise RuntimeError("Unexpected active keyboard remappers")
+        subprocess.run([BIN, "status"], check=True)
+    except BaseException:
+        restore()
+        raise
+
+
+os.umask(0o077)
+if sys.argv[1:] == ["restore"]:
+    restore()
+elif not sys.argv[1:]:
+    prepare()
+    switch()
+else:
+    raise SystemExit("Usage: linux/install [restore]")

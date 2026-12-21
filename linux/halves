@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+import json
+import os
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+ENGINE = ROOT / "xremap"
+RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"])
+SOCKET = RUNTIME / "halves.sock"
+MODES = ("keyboard", "snap", "auto")
+ARROWS = ("Left", "Right", "Up", "Down")
+APPLE = ["Apple", "Magic Keyboard", "Adv360 Pro"]
+REMOTE = r"/(?i)(remmina|anydesk|remote-viewer|virt-viewer|virt-manager|vncviewer|freerdp|rustdesk|parsec|moonlight|looking-glass|virtualbox machine|vmware|gnome.boxes|teamviewer|citrix|noMachine|steamlink)/"
+TERMS = r"/(?i)^(.*[.\-])?(ghostty|alacritty|kitty|wezterm(-gui)?|foot(client)?|konsole|yakuake|xterm|uxterm|rxvt|urxvt|tilix|terminator|terminology|terminal(-server)?|cosmicterm|cosmic-term|contour|tilda|guake|ptyxis|kgx|blackbox|warp(-terminal)?|rio|tabby|st|cool-retro-term|org\.omarchy\..+|tui\..+)$/"
+LOCAL = {"not": REMOTE}
+GRAPHICAL = {"not": [TERMS, REMOTE]}
+TERMINAL = {"only": TERMS, "not": REMOTE}
+
+
+def desktop():
+    session = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+    if session not in ("cosmic", "hyprland"):
+        raise SystemExit("Run Halves inside COSMIC or Hyprland.")
+    return {"cosmic": "cosmic", "hyprland": "hypr"}[session]
+
+
+def config(wm, mode):
+    hypr = wm == "hypr"
+    modifiers = [
+        {
+            "device": {"only": APPLE},
+            "application": LOCAL,
+            "remap": {
+                "KEY_LEFTMETA": "KEY_RIGHTCTRL",
+                "KEY_RIGHTMETA": "KEY_RIGHTCTRL",
+            },
+        },
+        {
+            "device": {"not": APPLE},
+            "application": LOCAL,
+            "remap": {
+                "KEY_LEFTALT": "KEY_RIGHTCTRL",
+                "KEY_RIGHTALT": "KEY_RIGHTCTRL",
+                "KEY_LEFTMETA": "KEY_LEFTALT",
+                "KEY_RIGHTMETA": "KEY_RIGHTALT",
+            },
+        },
+        {
+            "application": GRAPHICAL,
+            "remap": {"KEY_LEFTCTRL": "KEY_LEFTMETA", "KEY_RIGHTCTRL": "KEY_RIGHTMETA"},
+        },
+        {"application": TERMINAL, "remap": {"KEY_RIGHTCTRL": "KEY_LEFTCTRL"}},
+    ]
+    rules = []
+
+    def keys(apps, mapping, **conditions):
+        rules.append(
+            dict(application=apps, exact_match=True, remap=mapping, **conditions)
+        )
+
+    common = {
+        "Ctrl_R-Space": "Super-Space",
+        "Ctrl_R-Q": "Super-Q",
+        "Ctrl_R-M": "Super-M",
+        "Ctrl_R-H": "Super-M" if hypr else "Super-H",
+        "Ctrl_R-Tab": "Alt-Tab",
+        "Ctrl_R-Shift-Tab": "Alt-Shift-Tab",
+        "Ctrl_R-Grave": "Alt-Grave",
+        "Ctrl_R-Shift-Grave": "Alt-Shift-Grave",
+        "Ctrl_R-Shift-3": "Print",
+        "Ctrl_R-Shift-4": "Print",
+        "Ctrl_R-Shift-LeftBrace": "Ctrl-PageUp",
+        "Ctrl_R-Shift-RightBrace": "Ctrl-PageDown",
+        "Ctrl_R-Shift-Left": "Shift-Home",
+        "Ctrl_R-Shift-Right": "Shift-End",
+        "Ctrl_R-Shift-Up": "Ctrl-Shift-Home",
+        "Ctrl_R-Shift-Down": "Ctrl-Shift-End",
+        "Ctrl_R-Super-F": "Super-Alt-F" if hypr else "Alt-F10",
+        "Ctrl_L-Ctrl_R-F": "Super-Alt-F" if hypr else "Alt-F10",
+        "Alt-Left": "Ctrl-Left",
+        "Alt-Right": "Ctrl-Right",
+        "Alt-Shift-Left": "Ctrl-Shift-Left",
+        "Alt-Shift-Right": "Ctrl-Shift-Right",
+        "Alt-Up": "Ctrl-Up",
+        "Alt-Down": "Ctrl-Down",
+        "Alt-Shift-Up": "Ctrl-Shift-Up",
+        "Alt-Shift-Down": "Ctrl-Shift-Down",
+        "Alt-Delete": "Ctrl-Delete",
+    }
+    if not hypr:
+        inference = Path.home() / ".local/bin/inference-mode"
+        if inference.is_file():
+            common["Alt-Shift-F12"] = {"launch": [str(inference), "toggle"]}
+    if hypr:
+        workspace = (
+            *"0123456789",
+            *ARROWS,
+            "Enter",
+            "Tab",
+            "Backspace",
+            "Space",
+            *"TFJLSKOGV",
+        )
+        keys(
+            TERMINAL,
+            {
+                f"{shift}Ctrl_L-Alt-{key}": f"{shift}Super-Alt-{key}"
+                for key in workspace
+                for shift in ("", "Shift-")
+            },
+        )
+    keys(
+        {"only": r"/(?i)^(com\.mitchellh\.)?ghostty$/"},
+        {
+            "Ctrl_R-D": "Ctrl-Shift-O",
+            "Ctrl_R-Shift-D": "Ctrl-Shift-E",
+            "Ctrl_R-Alt-I": "Ctrl-Shift-I",
+        },
+    )
+    keys(
+        {"only": r"/(?i)^(com\.system76\.)?cosmic-?term$/"},
+        {"Ctrl_R-Equal": "Ctrl-Equal"},
+    )
+    keys(
+        {
+            "only": r"/(?i)(nautilus|cosmicfiles|cosmic-files|thunar|dolphin|nemo|pcmanfm|caja)/"
+        },
+        {
+            "Ctrl_R-I": "Alt-Enter",
+            "Ctrl_R-Shift-Dot": "Ctrl-H",
+            "Ctrl_R-Backspace": "Delete",
+            "Ctrl_R-LeftBrace": "Alt-Left",
+            "Ctrl_R-RightBrace": "Alt-Right",
+            "Ctrl_R-Shift-Enter": "Enter",
+            "Ctrl_R-Super-O": "Shift-Ctrl-O",
+        },
+    )
+    keys(
+        {
+            "only": r"/(?i)(firefox|chromium|chrome|brave|vivaldi|zen-browser|microsoft-edge)/"
+        },
+        {
+            "Ctrl_R-Alt-I": "Ctrl-Shift-I",
+            "Ctrl_R-Alt-J": "Ctrl-Shift-J",
+            "Ctrl_R-Alt-Left": "Ctrl-PageUp",
+            "Ctrl_R-Alt-Right": "Ctrl-PageDown",
+            "Super-PageUp": "Ctrl-PageUp",
+            "Super-PageDown": "Ctrl-PageDown",
+            "Ctrl_R-LeftBrace": "Alt-Left",
+            "Ctrl_R-RightBrace": "Alt-Right",
+        },
+    )
+    keys(
+        {"only": r"/(?i)^(code(-oss|-insiders)?|vscodium|cursor|windsurf)$/"},
+        {
+            "Ctrl_R-Dot": "Ctrl-Dot",
+            "Super-Grave": "Ctrl-Grave",
+            "Super-Shift-Grave": "Ctrl-Shift-Grave",
+            "Ctrl_R-Enter": "Ctrl-Alt-Enter",
+            "Ctrl_R-Alt-Up": "Shift-Alt-Up",
+            "Ctrl_R-Alt-Down": "Shift-Alt-Down",
+            "Ctrl_R-Alt-Left": "Ctrl-PageUp",
+            "Ctrl_R-Alt-Right": "Ctrl-PageDown",
+            "Ctrl_R-Alt-F": "Ctrl-H",
+            "Ctrl_R-Alt-E": "Ctrl-Shift-H",
+            "Super-G": "Ctrl-G",
+            "Ctrl_R-G": "F3",
+            "Ctrl_R-Shift-G": "Shift-F3",
+            **{f"Ctrl_R-Alt-{letter}": f"Alt-{letter}" for letter in "CWRLPZ"},
+        },
+    )
+    term = {f"Ctrl_R-{key}": f"Ctrl-Shift-{key}" for key in "CVTNWFDLS"}
+    term.update(
+        {
+            "Ctrl_R-LeftBrace": "Ctrl-Shift-LeftBrace",
+            "Ctrl_R-RightBrace": "Ctrl-Shift-RightBrace",
+            "Ctrl_R-Shift-Left": "Ctrl-PageUp",
+            "Ctrl_R-Shift-Right": "Ctrl-PageDown",
+            "Ctrl_R-Equal": "Ctrl-Shift-Equal",
+            "Ctrl_R-Dot": "Ctrl-C",
+            "Ctrl_R-K": "Ctrl-L",
+            "Ctrl_R-Backspace": "Ctrl-U",
+            "Ctrl_R-Delete": "Ctrl-K",
+            "Alt-Backspace": "Ctrl-W",
+        }
+    )
+    keys(TERMINAL, term)
+    for n in range(1, 8):
+        common[f"Super-Ctrl_R-F{n}"] = f"Ctrl-Alt-F{n}"
+        common[f"Ctrl_L-Ctrl_R-F{n}"] = f"Ctrl-Alt-F{n}"
+    keys(LOCAL, common)
+    keys(
+        GRAPHICAL,
+        {
+            "Ctrl_R-Dot": "Esc",
+            "Ctrl_R-Backspace": ["Shift-Home", "Backspace"],
+            "Ctrl_R-Delete": ["Shift-End", "Delete"],
+            "Alt-Backspace": "Ctrl-Backspace",
+            "Super-A": "Home",
+            "Super-E": "End",
+            "Super-B": "Left",
+            "Super-F": "Right",
+            "Super-P": "Up",
+            "Super-N": "Down",
+            "Super-K": ["Shift-End", "Backspace"],
+            "Super-Backspace": "Ctrl-Backspace",
+            "Super-Delete": "Ctrl-Delete",
+            "Alt-Shift-Backspace": "Ctrl-Backspace",
+            "Alt-Shift-Delete": "Ctrl-Delete",
+            "Super-D": "Delete",
+            "Super-H": "Backspace",
+            "Super-T": "Ctrl-T",
+            "Super-Shift-A": "Shift-Home",
+            "Super-Shift-E": "Shift-End",
+            "Super-Shift-B": "Shift-Left",
+            "Super-Shift-F": "Shift-Right",
+            "Super-Shift-P": "Shift-Up",
+            "Super-Shift-N": "Shift-Down",
+        },
+    )
+    keys(
+        LOCAL,
+        {
+            "Ctrl_R-Left": "Home",
+            "Ctrl_R-Right": "End",
+            "Ctrl_R-Up": "Ctrl-Home",
+            "Ctrl_R-Down": "Ctrl-End",
+        },
+        mode="keyboard",
+    )
+    for profile in ("snap", "auto"):
+        keys(
+            LOCAL,
+            {
+                f"Ctrl_R-{key}": {
+                    "launch": [str(ROOT / "halves"), "place", profile, key]
+                }
+                if hypr
+                else f"Super-Alt-{key}"
+                for key in ARROWS
+            },
+            mode=profile,
+        )
+    return {
+        "modmap": modifiers,
+        "keymap": rules,
+        "default_mode": mode,
+        "ipc": {"socket": str(SOCKET), "inject": False},
+    }
+
+
+def place(profile, direction):
+    if profile not in ("auto", "snap") or direction not in ARROWS:
+        raise SystemExit("Invalid window command")
+    script = (ROOT / "hypr.lua").read_text()
+    lua = f'local profile,side="{profile}","{direction.lower()}"\n' + script
+    response = subprocess.check_output(["hyprctl", "eval", lua], text=True)
+    if response.strip() != "ok":
+        raise SystemExit(response)
+
+
+def engine(*args):
+    return subprocess.check_output(
+        [ENGINE, "--socket", SOCKET, *args], text=True
+    ).strip()
+
+
+def serve(wm, mode):
+    target = RUNTIME / "halves.yml"
+    target.write_text(json.dumps(config(wm, mode)))
+    argv = [
+        ENGINE,
+        "--desktop",
+        wm,
+        "--watch=device",
+        "--ignore",
+        "XWayKeyz",
+        "--ignore",
+        "solaar-keyboard",
+        "--ignore",
+        "ydotoold virtual device",
+        "--ignore",
+        "Halves Smoke",
+        "--output-device-name",
+        "Halves Keyboard",
+        "--no-window-logging",
+        "--allow-launch",
+        "true",
+        target,
+    ]
+    notify = os.environ.pop("NOTIFY_SOCKET")
+    child = subprocess.Popen(
+        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    )
+    try:
+        for line in child.stdout:
+            if "IPC socket listening on " in line:
+                if engine("get-mode") != mode:
+                    raise RuntimeError("Keyboard mode did not load")
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+                    sock.sendto(b"READY=1", notify)
+            elif "error" in line.lower() or "failed" in line.lower():
+                print(line, file=sys.stderr, end="")
+        raise SystemExit(child.wait() or "Keyboard service stopped")
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.wait()
+
+
+def main(args):
+    state = Path.home() / ".config/halves/mode"
+    if args == ["run"]:
+        wm = desktop()
+        mode = state.read_text().strip()
+        if mode not in MODES:
+            raise SystemExit(f"Invalid mode in {state}")
+        serve(wm, mode)
+    elif args == ["status"] or not args:
+        print("Halves", engine("get-mode"))
+    elif len(args) == 1 and args[0] in MODES:
+        mode = args[0]
+        if desktop() == "cosmic" and mode != "keyboard":
+            subprocess.run([ROOT / "workspace", mode], check=True)
+        engine("set-mode", mode)
+        state.write_text(mode + "\n")
+        print("Halves", engine("get-mode"))
+    elif len(args) == 3 and args[0] == "place":
+        place(*args[1:])
+    elif args == ["restore"]:
+        subprocess.run([ROOT / "install", "restore"], check=True)
+    else:
+        raise SystemExit("Usage: halves [status|keyboard|snap|auto|restore]")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

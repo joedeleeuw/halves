@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+python3 - <<'PY'
+import gi
+import os
+import subprocess
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk, GLib
+window = Gtk.Window(title='Halves')
+window.set_default_size(420, 220)
+def active(widget, event):
+    GLib.idle_add(check)
+def check():
+    global status
+    status = subprocess.run([os.environ['PYTHON'], 'smoke/keys.py']).returncode
+    Gtk.main_quit()
+    return False
+status = 1
+window.connect("map-event",active)
+window.connect("destroy",Gtk.main_quit)
+window.show_all()
+
+Gtk.main()
+
+raise SystemExit(status)
+PY
