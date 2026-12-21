@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if test "${1:-}" = nested; then
+    test "$XDG_RUNTIME_DIR" = "$HOME/run"
+    /usr/bin/cosmic-comp --no-xwayland >"$HOME/comp.log" 2>&1 &
+    pid=$!
+    trap 'kill "$pid"; wait "$pid" 2>/dev/null || :' EXIT
+    xdotool search --sync --onlyvisible --class '^cosmic-comp$' windowfocus --sync
+    for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+        if test -S "$socket"; then export WAYLAND_DISPLAY="${socket##*/}"; fi
+    done
+    test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+    python3 -Bu smoke/cosmic.py
+    exit
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -m700 "$tmp/run"
+bindings="$tmp/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1"
+mkdir -p "$bindings"
+{
+    echo '{'
+    grep -E '^[[:space:]]*\(modifiers: \[Super, Alt\], key: "(Left|Right|Up|Down)"\): Move' "$HOME/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom"
+    echo '}'
+} > "$bindings/custom"
+ulimit -c 0
+env -i HOME="$tmp" USER="$(id -un)" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$tmp/run" LANG=C.UTF-8 \
+    LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe COSMIC_BACKEND=winit GDK_BACKEND=wayland \
+    XDG_CURRENT_DESKTOP=COSMIC XDG_SESSION_TYPE=wayland NO_AT_BRIDGE=1 GIO_USE_VFS=local \
+    xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" dbus-run-session -- "$PWD/smoke/cosmic" nested

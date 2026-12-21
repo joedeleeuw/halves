@@ -26,11 +26,13 @@ Use the Command key on Apple and Adv360 Pro keyboards, or Alt on a PC keyboard. 
 
 | Command | What changes |
 | --- | --- |
-| `halves status` | Shows the current shortcut mode. |
+| `halves status` | Shows the current mode, including the live tiling state of visible COSMIC workspaces. |
 | `halves keyboard` | Restores Mac-style line and document navigation. Other keyboard shortcuts stay active. |
-| `halves snap` | Floats and sizes the selected window on Hyprland. Sets visible COSMIC workspaces to floating and uses the desktop's Super+Alt+arrow Move bindings. |
+| `halves snap` | Floats and sizes the selected window on Hyprland. Sets visible COSMIC workspaces to floating. Each Command+arrow chooses one half, even after another snap. |
 | `halves auto` | Returns the selected window to Hyprland tiling on the next Command+arrow. Enables tiling on visible COSMIC workspaces. Arrows move tiles using the desktop's layout. |
 
-COSMIC controls how successive directional moves combine. Its default bindings may differ from Super+Alt+arrow. Halves leaves workspace settings alone at login.
+On COSMIC, bind Super+Alt+each arrow to the corresponding Move action. Halves follows the focused window's workspace. In floating mode it resets the previous snap with a maximize request immediately before Move. Tiled workspaces use Move directly. Halves leaves workspace settings alone at login.
 
-The Linux smokes use a private virtual keyboard with exclusive output capture. Set `PYTHON` to a Python interpreter with evdev and run `linux/smoke/run` (requires GTK 3 and PyGObject) and `linux/smoke/terminal` (COSMIC Terminal or foot). On Hyprland, `linux/smoke/hypr` checks terminal shortcuts and geometry in a separate nested session.
+On COSMIC, Halves enables input commands on xremap's user-only socket so it can send Move while Command is held.
+
+The Linux smokes use a private virtual keyboard with exclusive output capture. Set `PYTHON` to a Python interpreter with evdev and run `linux/smoke/run` (requires GTK 3 and PyGObject) and `linux/smoke/terminal` (COSMIC Terminal or foot). On COSMIC, `linux/smoke/cosmic` checks window positions and native tiling in a separate desktop using Xvfb, xdotool and the system Python with evdev and PyGObject. On Hyprland, `linux/smoke/hypr` checks terminal shortcuts and geometry in a separate nested session.

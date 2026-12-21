@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import fcntl
 import json
 import os
 import socket
@@ -231,6 +232,16 @@ def config(wm, mode):
         },
         mode="keyboard",
     )
+    if not hypr:
+        keys(
+            LOCAL,
+            {
+                f"{modifier}{key}": f"Super-Alt-{key}"
+                for modifier in ("", "Ctrl_R-")
+                for key in ARROWS
+            },
+            device={"only": ["Halves Move"]},
+        )
     for profile in ("snap", "auto"):
         keys(
             LOCAL,
@@ -238,8 +249,6 @@ def config(wm, mode):
                 f"Ctrl_R-{key}": {
                     "launch": [str(ROOT / "halves"), "place", profile, key]
                 }
-                if hypr
-                else f"Super-Alt-{key}"
                 for key in ARROWS
             },
             mode=profile,
@@ -248,13 +257,19 @@ def config(wm, mode):
         "modmap": modifiers,
         "keymap": rules,
         "default_mode": mode,
-        "ipc": {"socket": str(SOCKET), "inject": False},
+        "ipc": {"socket": str(SOCKET), "inject": not hypr},
     }
 
 
 def place(profile, direction):
     if profile not in ("auto", "snap") or direction not in ARROWS:
         raise SystemExit("Invalid window command")
+    if desktop() == "cosmic":
+        with (RUNTIME / "halves-move.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            subprocess.run([ROOT / "workspace", "prepare"], check=True)
+            engine("key", "--scope", "remap", "--device", "Halves Move", direction)
+        return
     script = (ROOT / "hypr.lua").read_text()
     lua = f'local profile,side="{profile}","{direction.lower()}"\n' + script
     response = subprocess.check_output(["hyprctl", "eval", lua], text=True)
@@ -320,7 +335,11 @@ def main(args):
             raise SystemExit(f"Invalid mode in {state}")
         serve(wm, mode)
     elif args == ["status"] or not args:
-        print("Halves", engine("get-mode"))
+        mode = engine("get-mode")
+        if desktop() == "cosmic" and mode != "keyboard":
+            modes = subprocess.check_output([ROOT / "workspace", "status"], text=True)
+            mode = ", ".join(modes.splitlines())
+        print("Halves", mode)
     elif len(args) == 1 and args[0] in MODES:
         mode = args[0]
         if desktop() == "cosmic" and mode != "keyboard":

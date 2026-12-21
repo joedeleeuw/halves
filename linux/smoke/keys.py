@@ -4,7 +4,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import evdev
@@ -16,6 +16,11 @@ wm = app["desktop"]()
 runtime = app["RUNTIME"]
 label = "Halves Smoke " + str(os.getpid())
 terminal = sys.argv[1:] == ["terminal"]
+PROFILES = [
+    ("Magic Keyboard", "Super_L", "Alt_L"),
+    ("Adv360 Pro Keyboard", "Super_L", "Alt_L"),
+    ("Logitech USB Receiver", "Alt_L", "Super_L"),
+]
 
 
 def output_device():
@@ -62,11 +67,7 @@ def exercise(output, socket):
         for side in ("LEFT", "RIGHT")
         for key in ("ALT", "CTRL", "SHIFT", "META")
     }
-    for name, cmd, opt in [
-        ("Magic Keyboard", "Super_L", "Alt_L"),
-        ("Adv360 Pro Keyboard", "Super_L", "Alt_L"),
-        ("Logitech USB Receiver", "Alt_L", "Super_L"),
-    ]:
+    for name, cmd, opt in PROFILES:
         command("set-mode", "keyboard")
         chord(cmd + "+C", "RIGHTCTRL LEFTSHIFT C" if terminal else "RIGHTCTRL C")
         chord(cmd + "+V", "RIGHTCTRL LEFTSHIFT V" if terminal else "RIGHTCTRL V")
@@ -86,11 +87,6 @@ def exercise(output, socket):
         else:
             chord("Ctrl_L+A", "HOME")
             chord(cmd + "+Q", "LEFTMETA Q")
-        if wm == "cosmic":
-            command("set-mode", "snap")
-            for arrow in app["ARROWS"]:
-                chord(cmd + "+" + arrow, "LEFTMETA LEFTALT " + arrow.upper())
-
     if failures:
         raise RuntimeError("\n".join(dict.fromkeys(failures)))
     print(
@@ -103,11 +99,16 @@ def exercise(output, socket):
     )
 
 
-with tempfile.TemporaryDirectory(dir=runtime) as temp:
-    folder = Path(temp)
+@contextmanager
+def keyboard(folder, *, nested=False):
     config = app["config"](wm, "keyboard")
-    sock = folder / "probe.sock"
-    config["ipc"] = {"socket": str(sock), "inject": True}
+    if nested:
+        if runtime != Path.home() / "run" or wm != "cosmic":
+            raise RuntimeError("Expected the isolated COSMIC desktop")
+        sock = app["SOCKET"]
+    else:
+        sock = folder / "probe.sock"
+        config["ipc"] = {"socket": str(sock), "inject": True}
     config_file = folder / "keys.yml"
     config_file.write_text(json.dumps(config))
     runner = subprocess.Popen(
@@ -122,7 +123,7 @@ with tempfile.TemporaryDirectory(dir=runtime) as temp:
             label,
             "--no-window-logging",
             "--allow-launch",
-            "false",
+            "true" if nested else "false",
             config_file,
         ],
         stdout=subprocess.PIPE,
@@ -136,7 +137,15 @@ with tempfile.TemporaryDirectory(dir=runtime) as temp:
         else:
             raise RuntimeError("Private instance failed to start")
         with closing(output_device()) as device:
-            exercise(device, sock)
+            yield device, sock
     finally:
         runner.terminate()
         runner.wait()
+
+
+if __name__ == "__main__":
+    with (
+        tempfile.TemporaryDirectory(dir=runtime) as temp,
+        keyboard(Path(temp)) as (device, sock),
+    ):
+        exercise(device, sock)
