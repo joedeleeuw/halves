@@ -1,0 +1,17 @@
+[package]
+name = "halves"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "bd32a2c9dbd026524ee9824be972fa8e051a33ce", default-features = false, features = ["desktop-shell", "metal-backend", "accessibility", "text-full", "embedded-sans"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+
+[profile.release]
+strip = true
+
+[build-dependencies]
+cc = "1"
