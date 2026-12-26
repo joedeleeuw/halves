@@ -1,7 +1,7 @@
 [Unit]
 Description=Halves keyboard and window shortcuts
 PartOf=graphical-session.target
-After=graphical-session-pre.target
+After=graphical-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]
