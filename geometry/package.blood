@@ -1,5 +1,0 @@
-Package {
-    name: "geometry"
-    toolchain: "0.0.24"
-    ffi: Ffi { symbols: ["halves_split"] }
-}

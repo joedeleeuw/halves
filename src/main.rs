@@ -1,4 +1,3 @@
-mod layout;
 mod panel;
 mod window;
 
@@ -108,7 +107,7 @@ impl Halves {
                 .app
                 .register_shortcut(chord.parse()?, move |app, _| {
                     app.hide();
-                    match app.desktop.update(app.mode, Some(half), false) {
+                    match app.desktop.update(app.mode, half, false) {
                         Ok(()) => app.tray.set_tooltip(app.mode.label()),
                         Err(error) => app.report(error),
                     }
@@ -240,7 +239,10 @@ impl Halves {
 extern "C" fn retile(manual: bool) {
     handles().app.update(move |app, _| {
         if app.mode == Mode::Auto && !app.keys.is_empty() {
-            match app.desktop.update(Mode::Auto, None, manual) {
+            match app
+                .desktop
+                .update(Mode::Auto, window::Half::Refresh, manual)
+            {
                 Ok(()) => app.tray.set_tooltip(app.mode.label()),
                 Err(err) => app.report(err),
             }

@@ -49,12 +49,39 @@ func near(_ a: NSRect, _ b: NSRect) -> Bool {
     abs($0.0 - $0.1) <= 1
   }
 }
+func requireFocus(_ target: NSWindow) throws {
+  guard target.isKeyWindow, app.isActive,
+    NSWorkspace.shared.frontmostApplication?.processIdentifier == own,
+    NSEvent.modifierFlags.intersection([.command, .control, .shift, .option]).isEmpty,
+    NSEvent.pressedMouseButtons == 0
+  else { throw Failure("Test window lost focus or input is in use") }
+}
+func edit(_ target: NSWindow, to frame: NSRect) throws {
+  try DispatchQueue.main.sync {
+    try requireFocus(target)
+    target.setFrame(frame, display: true)
+    let point = CGPoint(x: frame.midX, y: NSScreen.screens[0].frame.maxY - frame.midY)
+    let visible = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String: Any]]
+    let front = visible.first { entry in
+      guard entry[kCGWindowLayer as String] as? Int == 0,
+        let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+        let rect = CGRect(dictionaryRepresentation: bounds)
+      else { return false }
+      return rect.contains(point)
+    }
+    guard front?[kCGWindowNumber as String] as? Int == target.windowNumber
+    else { throw Failure("The temporary window is covered") }
+    let prior = CGEvent(source: nil)!.location
+    for event in [CGEventType.leftMouseDragged, .leftMouseUp] {
+      CGEvent(mouseEventSource: nil, mouseType: event, mouseCursorPosition: point, mouseButton: .left)!
+        .post(tap: .cgSessionEventTap)
+    }
+    CGWarpMouseCursorPosition(prior)
+  }
+}
 func send(_ keys: CGKeyCode..., to target: NSWindow) throws {
   try DispatchQueue.main.sync {
-    guard target.isKeyWindow, app.isActive,
-      NSWorkspace.shared.frontmostApplication?.processIdentifier == own,
-      NSEvent.modifierFlags.intersection([.command, .control, .shift, .option]).isEmpty
-    else { throw Failure("Test window lost focus or another modifier is held") }
+    try requireFocus(target)
     for key in keys {
       guard target.isKeyWindow, NSWorkspace.shared.frontmostApplication?.processIdentifier == own
       else { throw Failure("Focus moved") }
@@ -140,17 +167,33 @@ func exercise() throws {
     }
     DispatchQueue.main.sync { third.close() }
     try waitFor("closing restores columns") { near(first.frame, left) && near(second.frame, right) }
+    DispatchQueue.main.sync { first.makeKeyAndOrderFront(nil) }
+    try waitFor("refocus first") { first.isKeyWindow }
+    let columns = DispatchQueue.main.sync {
+      screen.divided(atDistance: left.width - 80, from: .minXEdge)
+    }
+    try edit(first, to: columns.slice)
+    try waitFor("resizing one column moves the shared edge") {
+      near(first.frame, columns.slice) && near(second.frame, columns.remainder)
+    }
+    let floating = columns.slice.offsetBy(dx: 100, dy: 0)
+    try edit(first, to: floating)
+    try waitFor("moving a window detaches it") {
+      near(first.frame, floating) && near(second.frame, screen)
+    }
+    try send(123, to: first)
+    try waitFor("snapping a floating window rejoins the layout") {
+      near(first.frame, left) && near(second.frame, right)
+    }
     DispatchQueue.main.sync { second.miniaturize(nil) }
     try waitFor("minimizing reclaims space") { near(first.frame, screen) }
     DispatchQueue.main.sync { second.deminiaturize(nil) }
     try waitFor("restoring recovers columns") {
       near(first.frame, left) && near(second.frame, right)
     }
-    DispatchQueue.main.sync {
-      second.minSize = NSSize(width: right.width + 60, height: 120)
-      first.makeKeyAndOrderFront(nil)
-    }
-    try waitFor("refocus first") { first.isKeyWindow }
+    DispatchQueue.main.sync { first.makeKeyAndOrderFront(nil) }
+    try waitFor("focus after restoring") { first.isKeyWindow }
+    DispatchQueue.main.sync { second.minSize = NSSize(width: right.width + 60, height: 120) }
     try send(123, to: first)
     try waitFor("minimum size moves shared boundary") {
       abs(first.frame.maxX - second.frame.minX) <= 1 && second.frame.width >= right.width + 60

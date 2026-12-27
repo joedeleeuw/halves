@@ -1,0 +1,83 @@
+namespace tiling
+
+@repr(C) @derive(Copy, Eq)
+pub struct Frame {
+    x: f64
+    y: f64
+    width: f64
+    height: f64
+}
+
+@derive(Copy)
+struct Minimum {
+    width: f64 = 0.0
+    height: f64 = 0.0
+}
+
+fn Minimum.learn(mut m: Minimum, target: Frame, actual: Frame) -> bool {
+    let wider = actual.width > target.width + 1.0 && actual.width > m.width
+    let taller = actual.height > target.height + 1.0 && actual.height > m.height
+    if wider { m.width = actual.width }
+    if taller { m.height = actual.height }
+    wider || taller
+}
+
+fn Frame.same_size(a: Frame, b: Frame) -> bool {
+    (a.width - b.width).abs() <= 1.0 && (a.height - b.height).abs() <= 1.0
+}
+
+fn Frame.near(a: Frame, b: Frame) -> bool {
+    a.same_size(b) && (a.x - b.x).abs() <= 1.0 && (a.y - b.y).abs() <= 1.0
+}
+
+fn Frame.fits(area: Frame, minimum: Minimum) -> bool {
+    minimum.width <= area.width && minimum.height <= area.height
+}
+
+fn Frame.split(area: Frame, across: bool, ratio: f64, first: Minimum, second: Minimum) -> (Frame, Frame) {
+    let length = if across { area.width } else { area.height }
+    let low = if across { first.width } else { first.height }
+    let high = length - if across { second.width } else { second.height }
+    let offset = (length * ratio).floor().clamp(low, high)
+    if across {
+        (Frame { width: offset, ..area }, Frame { x: area.x + offset, width: length - offset, ..area })
+    } else {
+        (Frame { height: offset, ..area }, Frame { y: area.y + offset, height: length - offset, ..area })
+    }
+}
+
+fn Half.across(side: Half) -> bool { side is .Left | .Right }
+fn Half.first(side: Half) -> bool { side is .Left | .Top }
+
+fn Frame.half(area: Frame, side: Half, minimum: Minimum) -> Frame {
+    if side.first() {
+        area.split(side.across(), 0.5, minimum, Minimum {}).0
+    } else {
+        area.split(side.across(), 0.5, Minimum {}, minimum).1
+    }
+}
+
+struct Resize {
+    id: u32
+    old: Frame
+    current: Frame
+}
+
+priv fn Frame.edge(area: Frame, across: bool, leading: bool) -> f64 {
+    if across {
+        if leading { area.x + area.width } else { area.x }
+    } else {
+        if leading { area.y + area.height } else { area.y }
+    }
+}
+
+fn Resize.ratio(edit: Resize, area: Frame, child: Frame, cut: Cut, leading: bool) -> Option<f64> {
+    let across = cut.across
+    let old = edit.old.edge(across, leading)
+    let now = edit.current.edge(across, leading)
+    if (old - child.edge(across, leading)).abs() > 1.0 || (now - old).abs() <= 1.0 {
+        return .None
+    }
+    let ratio = if across { (now - area.x) / area.width } else { (now - area.y) / area.height }
+    if 0.0 < ratio && ratio < 1.0 { .Some(ratio) } else { .None }
+}

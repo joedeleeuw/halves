@@ -1,0 +1,5 @@
+Package {
+    name: "tiling"
+    toolchain: "0.0.24"
+    ffi: Ffi { symbols: ["halves_new", "halves_update", "halves_free", "place_window", "remains_focused"] }
+}

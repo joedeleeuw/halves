@@ -1,18 +1,16 @@
+#import "tiling.h"
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 
 extern AXError _AXUIElementGetWindow(AXUIElementRef window, CGWindowID *number);
 
-typedef struct {
-    void *element;
-    CGWindowID number;
-    CGDirectDisplayID display;
-    CGRect area;
-    CGRect frame;
-    bool focused;
-} Window;
+static tiling_Frame frameFromRect(CGRect rect) {
+    return (tiling_Frame){rect.origin.x, rect.origin.y, rect.size.width, rect.size.height};
+}
 
-typedef void (*Visitor)(void *, Window);
+static CGRect rectFromFrame(tiling_Frame frame) {
+    return CGRectMake(frame.x, frame.y, frame.width, frame.height);
+}
 
 static id attribute(AXUIElementRef element, CFStringRef key) {
     CFTypeRef object = NULL;
@@ -27,7 +25,8 @@ static id focusedWindow(pid_t pid) {
     return attribute((__bridge AXUIElementRef)app, kAXFocusedWindowAttribute);
 }
 
-bool remains_focused(AXUIElementRef window) {
+bool remains_focused(uint64_t element) {
+    AXUIElementRef window = (AXUIElementRef)element;
     pid_t pid = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
     return [focusedWindow(pid) isEqual:(__bridge id)window];
 }
@@ -40,28 +39,31 @@ static bool readFrame(AXUIElementRef window, CGRect *frame) {
            AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &frame->size);
 }
 
-static bool locate(AXUIElementRef element, Window *window) {
+static bool locate(AXUIElementRef element, tiling_Window *window) {
+    CGRect frame;
     Boolean resizable = false, movable = false;
     if ([attribute(element, CFSTR("AXFullScreen")) boolValue] ||
         [attribute(element, kAXMinimizedAttribute) boolValue] ||
         ![attribute(element, kAXSubroleAttribute) isEqual:(__bridge NSString *)kAXStandardWindowSubrole] ||
         AXUIElementIsAttributeSettable(element, kAXSizeAttribute, &resizable) != kAXErrorSuccess ||
         AXUIElementIsAttributeSettable(element, kAXPositionAttribute, &movable) != kAXErrorSuccess ||
-        !resizable || !movable || !readFrame(element, &window->frame))
+        !resizable || !movable || !readFrame(element, &frame))
         return false;
+    window->element = (uint64_t)element;
+    window->frame = frameFromRect(frame);
     CGFloat top = NSScreen.screens.firstObject.frame.size.height;
     CGFloat best = 0;
     for (NSScreen *screen in NSScreen.screens) {
         CGRect bounds = screen.frame;
         bounds.origin.y = top - CGRectGetMaxY(bounds);
-        CGRect overlap = CGRectIntersection(window->frame, bounds);
+        CGRect overlap = CGRectIntersection(frame, bounds);
         CGFloat pixels = CGRectGetWidth(overlap) * CGRectGetHeight(overlap);
         if (pixels <= best)
             continue;
         best = pixels;
         window->display = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
-        window->area = screen.visibleFrame;
-        window->area.origin.y = top - CGRectGetMaxY(window->area);
+        window->area = frameFromRect(screen.visibleFrame);
+        window->area.y = top - CGRectGetMaxY(screen.visibleFrame);
     }
     return best > 0;
 }
@@ -71,18 +73,18 @@ static bool eligible(pid_t pid) {
     return pid != getpid() && (!scope || scope == pid);
 }
 
-void collect_windows(void *snapshot, bool focusOnly, Visitor visit) {
+const char *arrange_windows(uint64_t desktop, tiling_Half side, bool manual) {
     @autoreleasepool {
         pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
-        id focused = eligible(front) ? focusedWindow(front) : nil;
-        if (focusOnly) {
-            Window window = {.focused = true};
-            if (focused && locate((__bridge AXUIElementRef)focused, &window)) {
-                window.element = (__bridge_retained void *)focused;
-                visit(snapshot, window);
-            }
-            return;
+        __attribute__((objc_precise_lifetime)) id focused = eligible(front) ? focusedWindow(front) : nil;
+        if (!desktop) {
+            tiling_Window window = {.focused = true};
+            bool found = focused && locate((__bridge AXUIElementRef)focused, &window);
+            return halves_update(desktop, &window, found, NULL, 0, side, manual);
         }
+        NSMutableData *alive = [NSMutableData data];
+        NSMutableData *snapshot = [NSMutableData data];
+        __attribute__((objc_precise_lifetime)) NSMutableArray *elements = [NSMutableArray array];
         NSMutableDictionary<NSNumber *, NSMutableSet *> *visible = [NSMutableDictionary dictionary];
         NSArray *windows =
             CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
@@ -91,7 +93,8 @@ void collect_windows(void *snapshot, bool focusOnly, Visitor visit) {
             if ([entry[(__bridge NSString *)kCGWindowLayer] intValue] || !eligible(pid.intValue))
                 continue;
             NSNumber *number = entry[(__bridge NSString *)kCGWindowNumber];
-            visit(snapshot, (Window){.number = number.unsignedIntValue});
+            CGWindowID windowID = number.unsignedIntValue;
+            [alive appendBytes:&windowID length:sizeof(windowID)];
             if (![entry[(__bridge NSString *)kCGWindowIsOnscreen] boolValue])
                 continue;
             if (!visible[pid])
@@ -107,14 +110,16 @@ void collect_windows(void *snapshot, bool focusOnly, Visitor visit) {
             id app = CFBridgingRelease(AXUIElementCreateApplication(pid.intValue));
             for (id item in attribute((__bridge AXUIElementRef)app, kAXWindowsAttribute)) {
                 AXUIElementRef element = (__bridge AXUIElementRef)item;
-                Window window = {.focused = [focused isEqual:item]};
-                if (_AXUIElementGetWindow(element, &window.number) != kAXErrorSuccess ||
-                    ![visible[pid] containsObject:@(window.number)] || !locate(element, &window))
+                tiling_Window window = {.focused = [focused isEqual:item]};
+                if (_AXUIElementGetWindow(element, &window.id) != kAXErrorSuccess ||
+                    ![visible[pid] containsObject:@(window.id)] || !locate(element, &window))
                     continue;
-                window.element = (__bridge_retained void *)item;
-                visit(snapshot, window);
+                [elements addObject:item];
+                [snapshot appendBytes:&window length:sizeof(window)];
             }
         }
+        return halves_update(desktop, snapshot.bytes, snapshot.length / sizeof(tiling_Window), alive.bytes,
+                             alive.length / sizeof(CGWindowID), side, manual);
     }
 }
 
@@ -124,7 +129,7 @@ static bool writeAttribute(AXUIElementRef window, CFStringRef key, AXValueType t
     return AXUIElementSetAttributeValue(window, key, (__bridge CFTypeRef)object) == kAXErrorSuccess;
 }
 
-bool place_window(AXUIElementRef window, CGRect target, CGRect *actual) {
+static bool place(AXUIElementRef window, CGRect target, CGRect *actual) {
     if (!CGSizeEqualToSize(target.size, actual->size) &&
         !writeAttribute(window, kAXSizeAttribute, kAXValueCGSizeType, &target.size))
         return false;
@@ -139,6 +144,13 @@ bool place_window(AXUIElementRef window, CGRect target, CGRect *actual) {
         return readFrame(window, actual);
     }
     return true;
+}
+
+bool place_window(uint64_t element, const tiling_Frame *target, tiling_Frame *actual) {
+    CGRect frame = rectFromFrame(*actual);
+    bool placed = place((AXUIElementRef)element, rectFromFrame(*target), &frame);
+    *actual = frameFromRect(frame);
+    return placed;
 }
 
 static NSMutableDictionary<NSNumber *, id> *observers;

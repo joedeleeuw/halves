@@ -10,6 +10,7 @@ def notice(component, license_path):
 
 packages = json.load(sys.stdin)["packages"]
 rust = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+notice("Blood runtime", Path("tiling/LICENSE-Blood"))
 notice("Rust standard library", rust / "LICENSE-MIT")
 rune = next(pkg for pkg in packages if pkg["name"] == "rune")
 root = Path(rune["manifest_path"]).parents[2]

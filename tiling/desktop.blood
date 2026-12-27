@@ -1,0 +1,106 @@
+namespace tiling
+
+struct Screen {
+    display: u32
+    area: Frame
+    members: Set<u32> = Set.new<u32>()
+    last: Map<u32, Frame> = Map.new<u32, Frame>()
+    layout: Layout = Layout {}
+}
+
+priv fn Screen.apply(mut s: Screen, mut windows: Vec<Window>, request: Option<Request>) needs { Windows } fails { Failure } {
+    let focus = windows.find_index { w => w.focused }
+    for _ in 0..2 {
+        let .Some(plan) = s.layout.root.plan(s.area, s.layout.visible) else { fail .NoSpace }
+        if request is .Some(r) {
+            let .Some(i) = plan.find_index { p => p.id == r.id } else { fail .NoWindow }
+            plan.swap(0, i)
+        }
+        let constrained = false
+        for p in plan {
+            if request.is_some() {
+                let .Some(i) = focus else { fail .FocusChanged }
+                windows[i].guard()?
+            }
+            let .Some(index) = windows.find_index { w => w.id == p.id } else { fail .NoWindow }
+            windows[index].place(p.target)?
+            let .Some(minimum) = s.layout.visible.lookup(p.id) else { fail .NoWindow }
+            if minimum.learn(p.target, windows[index].frame) {
+                s.layout.visible.insert(p.id, minimum)
+                constrained = true
+            }
+        }
+        if !constrained { return }
+    }
+    fail .Constrained
+}
+
+priv fn Screen.arrange(mut s: Screen, move windows: Vec<Window>, request: Option<Request>, manual: bool) needs { Windows } fails { Failure } {
+    let area = windows[0].area
+    let changed = s.area != area || s.last.len() != windows.len()
+    let moved = false
+    for w in windows {
+        if s.last.lookup(w.id) is .Some(old) {
+            if !old.near(w.frame) { moved = true }
+        } else { changed = true }
+    }
+    if !changed && request.is_none() && (!manual || !moved) { return }
+    s.area = area
+    s.layout.visible.retain { id, _ => windows.find_index { w => w.id == id }.is_some() }
+    for w in windows {
+        s.members.insert(w.id)
+        s.layout.add(w.id, area)
+        if manual && !changed && request.is_none() {
+            let .Some(old) = s.last.lookup(w.id) else { fail .NoWindow }
+            s.layout.edit(area, Resize { id: w.id, old, current: w.frame })
+        }
+    }
+    if request is .Some(r) { s.layout.snap(r) }
+    let applied = try s.apply(mut windows, request)
+    s.last.clear()
+    for w in windows { s.last.insert(w.id, w.frame) }
+    if applied is .Err(e) { fail e }
+}
+
+priv fn prune(mut screens: Vec<Screen>, alive: [u32], locations: Map<u32, u32>) {
+    let live = Set.new<u32>()
+    for id in alive { live.insert(id) }
+    for s in mut screens {
+        let members = Set.new<u32>()
+        for id in s.members.items_view() {
+            if live.contains(id) && (locations.lookup(id) ?? s.display) == s.display {
+                let _ = members.insert(id)
+            } else {
+                s.layout.forget(id)
+            }
+        }
+        s.members = move members
+    }
+    screens.retain { s => !s.members.is_empty() }
+}
+
+fn arrange(mut screens: Vec<Screen>, windows: [Window], alive: [u32], request: Option<Request>, manual: bool) needs { Windows } fails { Failure } {
+    let locations = Map.new<u32, u32>()
+    let groups = Map.new<u32, Vec<Window>>()
+    for w in windows {
+        locations.insert(w.id, w.display)
+        groups.update_or_insert(w.display, { => [w.clone()] }, { mut group => group.push(w.clone()) })
+    }
+    prune(mut screens, alive, locations)
+    let error: Option<Failure> = .None
+    for pair in move groups.into_entries() {
+        let (display, group) = move pair
+        if request is .Some(r) && locations.lookup(r.id) != .Some(display) { continue }
+        let current = screens.find_index { s =>
+            s.display == display && group.find_index { w => s.members.contains(w.id) }.is_some()
+        }
+        let index = if current is .Some(i) { i } else {
+            screens.push(Screen { display, area: group[0].area })
+            screens.len() - 1
+        }
+        if (try screens[index].arrange(move group, request, manual)) is .Err(e) {
+            error = .Some(e)
+        }
+    }
+    if error is .Some(e) { fail e }
+}

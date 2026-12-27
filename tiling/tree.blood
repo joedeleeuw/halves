@@ -1,0 +1,124 @@
+namespace tiling
+
+@derive(Copy)
+struct Cut {
+    across: bool
+    ratio: f64 = 0.5
+}
+
+enum Tile {
+    Empty
+    Window(u32)
+    Split { cut: Cut, first: Tile, second: Tile }
+}
+
+@derive(Copy)
+struct Placement {
+    id: u32
+    target: Frame
+}
+
+fn Tile.pair(across: bool, move first: Tile, move second: Tile) -> Tile {
+    .Split { cut: Cut { across }, first, second }
+}
+
+fn Tile.contains(t: Tile, id: Option<u32>) -> bool {
+    match t {
+        .Empty => id.is_none()
+        .Window(w) => id == .Some(w)
+        .Split { first, second, .. } => first.contains(id) || second.contains(id)
+    }
+}
+
+fn Tile.replace(move t: Tile, id: Option<u32>, move next: Tile) -> Tile {
+    match move t {
+        .Split { cut, first, second } => {
+            if first.contains(id) {
+                first = first.replace(id, move next)
+                if first is .Empty { return move second }
+            } else {
+                second = second.replace(id, move next)
+                if second is .Empty { return move first }
+            }
+            .Split { cut, first, second }
+        }
+        _ => move next
+    }
+}
+
+fn Tile.remove(move t: Tile, id: u32) -> Tile {
+    if t.contains(.Some(id)) { t.replace(.Some(id), .Empty) } else { move t }
+}
+
+priv fn Tile.minimum(t: Tile, visible: Map<u32, Minimum>) -> Option<Minimum> {
+    match t {
+        .Empty => .Some(Minimum {})
+        .Window(id) => visible.lookup(id)
+        .Split { cut, first, second } => {
+            match (first.minimum(visible), second.minimum(visible)) {
+                (.Some(a), .Some(b)) => .Some(Minimum {
+                    width: if cut.across { a.width + b.width } else { a.width.max(b.width) }
+                    height: if cut.across { a.height.max(b.height) } else { a.height + b.height }
+                })
+                (.Some(a), .None) => .Some(a)
+                (.None, b) => b
+            }
+        }
+    }
+}
+
+priv fn Cut.divide(cut: Cut, area: Frame, first: Tile, second: Tile, visible: Map<u32, Minimum>) -> Option<(Frame, Frame)> {
+    let .Some(a) = first.minimum(visible) else { return .None }
+    let .Some(b) = second.minimum(visible) else { return .None }
+    .Some(area.split(cut.across, cut.ratio, a, b))
+}
+
+priv fn Tile.frames(t: Tile, area: Frame, visible: Map<u32, Minimum>, mut out: Vec<Placement>) {
+    match t {
+        .Window(id) if visible.contains(id) => out.push(Placement { id, target: area })
+        .Split { cut, first, second } => {
+            let (a, b) = cut.divide(area, first, second, visible) ?? (area, area)
+            first.frames(a, visible, mut out)
+            second.frames(b, visible, mut out)
+        }
+        _ => {}
+    }
+}
+
+fn Tile.fits(t: Tile, area: Frame, visible: Map<u32, Minimum>) -> bool {
+    let .Some(m) = t.minimum(visible) else { return true }
+    area.fits(m)
+}
+
+fn Tile.plan(t: Tile, area: Frame, visible: Map<u32, Minimum>) -> Option<Vec<Placement>> {
+    if !t.fits(area, visible) { return .None }
+    let out = Vec.new<Placement>()
+    t.frames(area, visible, mut out)
+    .Some(move out)
+}
+
+fn Tile.adjust(mut t: Tile, area: Frame, visible: Map<u32, Minimum>, edit: Resize) -> bool {
+    let changed = false
+    t = match move t {
+        .Split { cut, first, second } => {
+            let parts = cut.divide(area, first, second, visible)
+            let leading = first.contains(.Some(edit.id))
+            let (a, b) = parts ?? (area, area)
+            changed = if leading {
+                first.adjust(a, visible, edit)
+            } else {
+                second.adjust(b, visible, edit)
+            }
+            if !changed && parts.is_some() {
+                let child = if leading { a } else { b }
+                if edit.ratio(area, child, cut, leading) is .Some(ratio) {
+                    cut.ratio = ratio
+                    changed = true
+                }
+            }
+            .Split { cut, first, second }
+        }
+        leaf => move leaf
+    }
+    changed
+}

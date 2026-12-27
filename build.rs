@@ -1,30 +1,33 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
-    println!("cargo:rerun-if-changed=geometry");
+    println!("cargo:rerun-if-changed=tiling");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let status = Command::new("blood")
-        .current_dir("geometry")
+        .current_dir("tiling")
         .args([
             "build",
-            "geometry",
+            "tiling",
             "--release",
             "--emit",
             "staticlib",
-            "-o",
+            "--emit-header",
         ])
-        .arg(out.join("libgeometry.a"))
+        .arg(out.join("tiling.h"))
+        .arg("-o")
+        .arg(out.join("libtiling.a"))
         .status()
         .expect("Install Blood to build Halves");
     assert!(
         status.success(),
-        "Blood failed to compile the window geometry library"
+        "Blood failed to compile the window tiling library"
     );
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=geometry");
+    println!("cargo:rustc-link-lib=static=tiling");
     println!("cargo:rerun-if-changed=src/macos.m");
     cc::Build::new()
         .file("src/macos.m")
+        .include(out)
         .flag("-fobjc-arc")
         .compile("windows");
     println!("cargo:rustc-link-lib=framework=AppKit");

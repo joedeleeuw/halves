@@ -1,0 +1,79 @@
+namespace tiling
+
+@repr(C)
+pub struct Window {
+    element: u64
+    id: u32
+    display: u32
+    area: Frame
+    frame: Frame
+    focused: bool
+}
+
+@repr(u32) @derive(Copy, Eq)
+pub enum Half { Refresh, Left, Right, Top, Bottom }
+
+extern service Windows {
+    fn focused(element: u64) -> bool = "remains_focused"
+    fn place(element: u64, target: Frame, mut actual: Frame) -> bool = "place_window"
+}
+
+@derive(Copy)
+enum Failure { NoWindow, FocusChanged, Refused, TooLarge, NoSpace, Constrained }
+
+fn Window.guard(w: Window) needs { Windows } fails { Failure } {
+    if !Windows.focused(w.element) { fail .FocusChanged }
+}
+
+fn Window.place(mut w: Window, target: Frame) needs { Windows } fails { Failure } {
+    if !w.frame.near(target) && !Windows.place(w.element, target, mut w.frame) { fail .Refused }
+}
+
+priv fn snap(move w: Window, side: Half) needs { Windows } fails { Failure } {
+    let minimum = Minimum {}
+    let target = w.area.half(side, minimum)
+    w.guard()?
+    w.place(target)?
+    if minimum.learn(target, w.frame) {
+        if !w.area.fits(minimum) { fail .TooLarge }
+        w.guard()?
+        w.place(w.area.half(side, minimum))?
+    }
+}
+
+@export("halves_new")
+pub fn new() -> u64 {
+    std.hot.box_new(Vec.new<Screen>())
+}
+
+@export("halves_free")
+pub fn free(handle: u64) {
+    std.hot.box_drop<Vec<Screen>>(handle)
+}
+
+priv fn refresh(handle: u64, windows: [Window], alive: [u32], side: Half, manual: bool) needs { Windows } fails { Failure } {
+    let request: Option<Request> = .None
+    if side != .Refresh {
+        let .Some(index) = std.slice.find_index(windows, { w => w.focused }) else { fail .NoWindow }
+        let win = windows[index]
+        if handle == 0 { return snap(win.clone(), side)? }
+        win.guard()?
+        request = .Some(Request { id: win.id, side })
+    }
+    let screens = std.hot.box_take<Vec<Screen>>(handle)
+    defer std.hot.box_put(handle, move screens)
+    arrange(mut screens, windows, alive, request, manual)?
+}
+
+@export("halves_update")
+pub fn update(handle: u64, windows: [Window], alive: [u32], side: Half, manual: bool) -> std.ffi.CStr needs { Windows } {
+    match try refresh(handle, windows, alive, side, manual) {
+        .Ok(_) => c""
+        .Err(.NoWindow) => c"Select a resizable window"
+        .Err(.FocusChanged) => c"Window focus changed"
+        .Err(.Refused) => c"A window refused placement"
+        .Err(.TooLarge) => c"Window is larger than the display"
+        .Err(.NoSpace) => c"These windows need more space"
+        .Err(.Constrained) => c"A window could not fit the layout"
+    }
+}

@@ -12,7 +12,7 @@ Open Halves on Apple silicon with macOS 27 or later. Allow **Halves** in **Syste
 
 Run one automatic tiler at a time. Auto uses the macOS Accessibility API and the private `_AXUIElementGetWindow` symbol to match windows on the visible desktop.
 
-The Mac app uses Rune for the menu bar and panel. Blood computes the split between two windows for Snap and Auto. Cargo builds it as a static library with the version pinned in `geometry/package.blood`.
+Blood runs Snap and Auto, including layouts for each display and Space, shared edges and window size limits. Rune handles the menu bar and panel. Cargo builds the tiling engine as a static library with the Blood version pinned in `tiling/package.blood`.
 
 With Xcode, Rust and [Blood](https://github.com/anomalyco/blood#get-started) installed, `./build.sh` signs with an Apple Development identity and opens the app in `~/Applications`. Run `cargo build --release --locked && smoke/run.sh` with Halves quit and the terminal granted Accessibility. The smoke limits placement to its own temporary windows.
 

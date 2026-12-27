@@ -1,0 +1,73 @@
+namespace tiling
+
+@derive(Copy)
+struct Request {
+    id: u32
+    side: Half
+}
+
+struct Layout {
+    root: Tile = .Empty
+    reserved: Option<u32> = .None
+    visible: Map<u32, Minimum> = Map.new<u32, Minimum>()
+    detached: Set<u32> = Set.new<u32>()
+}
+
+fn Layout.forget(mut layout: Layout, id: u32) {
+    layout.root = layout.root.remove(id)
+    layout.detached.remove(id)
+    layout.visible.remove(id)
+    if layout.reserved == .Some(id) || layout.root is .Window(_) { layout.reserved = .None }
+}
+
+fn Layout.add(mut layout: Layout, id: u32, area: Frame) {
+    if layout.detached.contains(id) { return }
+    if !layout.visible.contains(id) { layout.visible.insert(id, Minimum {}) }
+    if layout.root.contains(.Some(id)) { return }
+    if layout.root.contains(.None) {
+        layout.root = layout.root.replace(.None, .Window(id))
+        return
+    }
+    let largest: Option<u32> = .None
+    let size = 0.0
+    let across = area.width >= area.height
+    if layout.root.plan(area, layout.visible) is .Some(plan) {
+        for p in plan {
+            let pixels = p.target.width * p.target.height
+            if layout.reserved != .Some(p.id) && pixels >= size {
+                largest = .Some(p.id)
+                size = pixels
+                across = p.target.width >= p.target.height
+            }
+        }
+    }
+    if largest is .Some(at) {
+        let pair = Tile.pair(across, .Window(at), .Window(id))
+        layout.root = layout.root.replace(largest, move pair)
+    } else {
+        layout.root = Tile.pair(across, move layout.root, .Window(id))
+    }
+}
+
+fn Layout.snap(mut layout: Layout, request: Request) {
+    let Request { id, side } = request
+    layout.detached.remove(id)
+    if !layout.visible.contains(id) { layout.visible.insert(id, Minimum {}) }
+    let rest = layout.root.remove(id)
+    layout.root = if side.first() {
+        Tile.pair(side.across(), .Window(id), move rest)
+    } else {
+        Tile.pair(side.across(), move rest, .Window(id))
+    }
+    layout.reserved = .Some(id)
+}
+
+fn Layout.edit(mut layout: Layout, area: Frame, change: Resize) {
+    if change.old.near(change.current) || layout.detached.contains(change.id) { return }
+    if change.old.same_size(change.current) {
+        layout.forget(change.id)
+        let _ = layout.detached.insert(change.id)
+    } else if layout.root.fits(area, layout.visible) {
+        let _ = layout.root.adjust(area, layout.visible, change)
+    }
+}
