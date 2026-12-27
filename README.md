@@ -79,6 +79,8 @@ Start with a clean checkout, Homebrew Rust, a Developer ID Application certifica
 ./release.sh
 ```
 
-The first command signs and notarizes the Mac app. The second verifies it and packages both downloads and `SHA256SUMS` in `build/release`.
+The first command signs and notarizes the Mac app. The second verifies it and packages the Linux installer. Both downloads are in `build/release`.
 
-Put the notes in `build/notes.md`. Run `./release.sh --publish build/notes.md` to tag the commit and publish the files with the GitHub CLI. The tag comes from the app version in `Info.plist`, e.g. `v2.2`.
+To publish, install [pilot](https://go.marshaller.app/pilot/install.sh) with Node 24 or later and sign in with `gh auth login`. Push the release commit, put the notes in `build/notes.md` and run `./release.sh --publish build/notes.md`.
+
+`pilot` uses your GitHub CLI sign-in. It reads the files from your Mac, checks the uploads and tags the commit with the version from `Info.plist`. Each release includes both versioned and fixed download names and a `SHA256SUMS` file.

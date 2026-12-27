@@ -10,7 +10,6 @@ fi
 commit=$(git rev-parse HEAD)
 [[ -z $(git status --porcelain) ]] || { echo 'Commit your changes before releasing.' >&2; exit 1; }
 version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
-tag="v$version"
 out=build/release
 mac="Halves-$version.zip"
 linux="Halves-$version-linux-x86_64.tar.gz"
@@ -22,20 +21,13 @@ app="$unpacked/Halves.app"
 cmp Info.plist "$app/Contents/Info.plist"
 codesign --verify --strict "$app"
 xcrun stapler validate -q "$app"
-spctl --assess --type execute -v "$app"
+spctl --assess --type execute "$app"
+echo "Verified Halves $version for Mac. The app is signed and notarized."
 
 git archive --format=tar.gz --prefix="Halves-$version/" -o "$out/$linux" "$commit" README.md linux
-files=("$mac" Halves.zip "$linux" Halves-linux-x86_64.tar.gz)
-(
-    cd "$out"
-    cmp "$mac" Halves.zip
-    cp "$linux" Halves-linux-x86_64.tar.gz
-    shasum -a 256 "${files[@]}" > SHA256SUMS
-)
+echo "Packaged $linux from ${commit[1,7]}."
 
 if (( $# )); then
-    git push origin "${commit}:refs/tags/$tag"
-    notes=${2:A}
-    cd "$out"
-    gh release create "$tag" --verify-tag --title "Halves $version" --notes-file "$notes" "${files[@]}" SHA256SUMS
+    pilot publish "$version" "$out/$mac" "$out/$linux" --commit "$commit" \
+        --title "Halves $version" --notes "$2" --github-cli --yes
 fi

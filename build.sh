@@ -33,7 +33,6 @@ if (( $# )); then
     spctl --assess --type execute -vv "$app"
     version=$(plutil -extract CFBundleShortVersionString raw "$contents/Info.plist")
     ditto -c -k --keepParent "$app" "$out/Halves-$version.zip"
-    cp "$out/Halves-$version.zip" "$out/Halves.zip"
     exit 0
 fi
 
