@@ -1,3 +1,4 @@
+mod guide;
 mod panel;
 mod window;
 
@@ -21,6 +22,7 @@ unsafe extern "C" {
 struct Handles {
     app: AppHandle<Halves>,
     panel: OverlayHandle<Mode>,
+    guide: OverlayHandle<Option<guide::Guide>>,
 }
 
 static HANDLES: OnceLock<Handles> = OnceLock::new();
@@ -36,6 +38,7 @@ struct Halves {
     granted: bool,
     mode: Mode,
     desktop: Desktop,
+    guide: guide::Session,
 }
 
 fn icon(mode: Mode) -> TrayIcon {
@@ -75,6 +78,7 @@ impl Halves {
             granted: false,
             mode: Mode::current(),
             desktop: Desktop::default(),
+            guide: guide::Session::default(),
         }
     }
 
@@ -128,6 +132,9 @@ impl Halves {
 
     fn sync(&mut self) {
         self.granted = privacy::status(ACCESS).is_granted();
+        if self.granted || self.mode == Mode::Keyboard {
+            self.guide.close();
+        }
         let enabled = self.granted && self.mode != Mode::Keyboard;
         let mut title = if !self.granted && self.mode != Mode::Keyboard {
             "Halves needs Accessibility access"
@@ -227,9 +234,9 @@ impl Halves {
         }
     }
 
-    fn open_access(&self) {
+    fn open_access(&mut self) {
         if !self.granted
-            && let Err(error) = privacy::open_privacy_settings(ACCESS)
+            && let Err(error) = self.guide.start()
         {
             self.report(error);
         }
@@ -253,7 +260,9 @@ extern "C" fn retile(manual: bool) {
 extern "C" fn check_access() {
     handles().app.update(|app, _| {
         if app.granted != privacy::status(ACCESS).is_granted() {
-            app.sync()
+            app.sync();
+        } else {
+            app.guide.follow();
         }
     });
 }
@@ -266,10 +275,12 @@ fn main() {
     .windowless()
     .keep_running();
     let panel = app.overlay(panel::spec(), Mode::Keyboard);
+    let guide = app.overlay(guide::spec(), None);
     HANDLES
         .set(Handles {
             app: app.handle(),
             panel,
+            guide,
         })
         .ok()
         .unwrap();
@@ -279,8 +290,9 @@ fn main() {
         if !app.granted
             && app.mode != Mode::Keyboard
             && !std::env::args().any(|s| s == "-HalvesOnlyPID")
+            && !unsafe { guide::guide_seen() }
         {
-            privacy::request(ACCESS, |_| check_access());
+            app.open_access();
         }
     });
     app.run();

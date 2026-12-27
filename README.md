@@ -4,7 +4,9 @@ Use ⌘←, ⌘→, ⌘↑ and ⌘↓ to place the focused window on the left, r
 
 ## Mac
 
-Open Halves on Apple silicon with macOS 27 or later. Allow **Halves** in **System Settings → Privacy & Security → Accessibility**. Click the menu bar icon to pick a mode. Right-click for the same choices by name, **Open at Login** and **Quit Halves**.
+Open Halves on Apple silicon with macOS 27 or later. On first launch, a guide opens beside System Settings. Drag the Halves icon from the guide into the app list, or select Halves if it’s already there. Approve window control in macOS. On macOS 27.3 and 27.4, the pane is called **System & App Protection Override**. The guide closes when access is granted.
+
+Right-click the Halves menu bar icon and choose **Allow Accessibility Access…** to reopen the guide. Click the menu bar icon to pick a mode. Right-click for the same choices by name, **Open at Login** and **Quit Halves**.
 
 - **Keyboard** gives ⌘ and the arrows back to your apps.
 - **Snap** moves just the focused window. This is the default.

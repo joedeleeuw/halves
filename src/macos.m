@@ -39,6 +39,29 @@ static bool readFrame(AXUIElementRef window, CGRect *frame) {
            AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &frame->size);
 }
 
+static NSScreen *screenForFrame(CGRect frame) {
+    NSScreen *selected = nil;
+    CGFloat top = NSScreen.screens.firstObject.frame.size.height;
+    CGFloat best = 0;
+    for (NSScreen *screen in NSScreen.screens) {
+        CGRect bounds = screen.frame;
+        bounds.origin.y = top - CGRectGetMaxY(bounds);
+        CGRect overlap = CGRectIntersection(frame, bounds);
+        CGFloat pixels = CGRectGetWidth(overlap) * CGRectGetHeight(overlap);
+        if (pixels <= best)
+            continue;
+        best = pixels;
+        selected = screen;
+    }
+    return selected;
+}
+
+static CGRect workArea(NSScreen *screen) {
+    CGRect rect = screen.visibleFrame;
+    rect.origin.y = NSScreen.screens.firstObject.frame.size.height - CGRectGetMaxY(rect);
+    return rect;
+}
+
 static bool locate(AXUIElementRef element, tiling_Window *window) {
     CGRect frame;
     Boolean resizable = false, movable = false;
@@ -51,21 +74,12 @@ static bool locate(AXUIElementRef element, tiling_Window *window) {
         return false;
     window->element = (uint64_t)element;
     window->frame = frameFromRect(frame);
-    CGFloat top = NSScreen.screens.firstObject.frame.size.height;
-    CGFloat best = 0;
-    for (NSScreen *screen in NSScreen.screens) {
-        CGRect bounds = screen.frame;
-        bounds.origin.y = top - CGRectGetMaxY(bounds);
-        CGRect overlap = CGRectIntersection(frame, bounds);
-        CGFloat pixels = CGRectGetWidth(overlap) * CGRectGetHeight(overlap);
-        if (pixels <= best)
-            continue;
-        best = pixels;
-        window->display = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
-        window->area = frameFromRect(screen.visibleFrame);
-        window->area.y = top - CGRectGetMaxY(screen.visibleFrame);
-    }
-    return best > 0;
+    NSScreen *screen = screenForFrame(frame);
+    if (!screen)
+        return false;
+    window->display = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    window->area = frameFromRect(workArea(screen));
+    return true;
 }
 
 static bool eligible(pid_t pid) {
@@ -286,3 +300,60 @@ int saved_mode(void) {
     return (int)[defaults integerForKey:@"HalvesMode"];
 }
 void store_mode(int mode) { [NSUserDefaults.standardUserDefaults setInteger:mode forKey:@"HalvesMode"]; }
+
+bool guide_seen(void) { return [NSUserDefaults.standardUserDefaults boolForKey:@"HalvesGuideSeen"]; }
+
+void mark_guide_seen(void) { [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"HalvesGuideSeen"]; }
+
+static pid_t settingsPID(void) {
+    NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+    return [app.bundleIdentifier isEqualToString:@"com.apple.systempreferences"] ? app.processIdentifier : 0;
+}
+
+void watch_settings(bool enabled, void (*refresh)(void)) {
+    static NSTimer *timer;
+    static id drag;
+    if (enabled == (timer != nil) || (enabled && !settingsPID()))
+        return;
+    if (!enabled) {
+        [timer invalidate];
+        timer = nil;
+        [NSEvent removeMonitor:drag];
+        drag = nil;
+        return;
+    }
+    timer = [NSTimer scheduledTimerWithTimeInterval:NSEvent.doubleClickInterval
+                                           repeats:YES
+                                             block:^(__unused NSTimer *tick) { refresh(); }];
+    drag = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp
+                                                  handler:^(__unused NSEvent *event) { refresh(); }];
+}
+
+int settings_position(float width, float height, float *x, float *y) {
+    pid_t pid = settingsPID();
+    if (!pid)
+        return 0;
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    CGRect frame = CGRectZero;
+    for (NSDictionary *entry in windows) {
+        if ([entry[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid ||
+            [entry[(__bridge NSString *)kCGWindowLayer] intValue] != 0)
+            continue;
+        CGRect bounds;
+        NSDictionary *rect = entry[(__bridge NSString *)kCGWindowBounds];
+        if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)rect, &bounds) &&
+            bounds.size.width * bounds.size.height > frame.size.width * frame.size.height)
+            frame = bounds;
+    }
+    NSScreen *screen = screenForFrame(frame);
+    if (!screen)
+        return 0;
+    CGRect area = workArea(screen);
+    CGFloat gap = 12;
+    bool right = CGRectGetMaxX(frame) + gap + width <= CGRectGetMaxX(area);
+    CGFloat origin = right ? CGRectGetMaxX(frame) + gap : CGRectGetMinX(frame) - gap - width;
+    *x = round(MIN(MAX(origin, CGRectGetMinX(area)), CGRectGetMaxX(area) - width));
+    *y = round(MIN(MAX(CGRectGetMidY(frame) - height / 2, CGRectGetMinY(area)), CGRectGetMaxY(area) - height));
+    return right ? 1 : -1;
+}

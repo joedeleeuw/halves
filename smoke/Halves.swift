@@ -39,8 +39,10 @@ func waitFor(_ name: String, _ check: () -> Bool) throws {
   let until = DispatchTime.now() + .milliseconds(limitMs)
   while !DispatchQueue.main.sync(execute: check) {
     guard changed.wait(timeout: until) == .success else {
-      let frames = DispatchQueue.main.sync { windows.map(\.frame) }
-      throw Failure("\(name) failed at \(frames)")
+      try DispatchQueue.main.sync {
+        if !check() { throw Failure("\(name) failed at \(windows.map(\.frame))") }
+      }
+      break
     }
   }
   print("pass", name)
