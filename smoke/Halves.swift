@@ -24,6 +24,7 @@ let changed = DispatchSemaphore(value: 0)
 let events = [
   NSWindow.didResizeNotification, NSWindow.didMoveNotification, NSWindow.didBecomeKeyNotification,
   NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
+  NSApplication.didChangeScreenParametersNotification,
 ].map { event in
   NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { _ in
     changed.signal()
@@ -147,6 +148,24 @@ func exercise() throws {
     try waitFor("next window fills empty half") {
       near(first.frame, left) && near(second.frame, right)
     }
+    DispatchQueue.main.sync { first.makeKeyAndOrderFront(nil) }
+    try waitFor("refocus first") { first.isKeyWindow }
+    let columns = DispatchQueue.main.sync {
+      screen.divided(atDistance: left.width - 80, from: .minXEdge)
+    }
+    try edit(first, to: columns.slice)
+    try waitFor("resizing one column moves the shared edge") {
+      near(first.frame, columns.slice) && near(second.frame, columns.remainder)
+    }
+    let floating = columns.slice.offsetBy(dx: 100, dy: 0)
+    try edit(first, to: floating)
+    try waitFor("moving a window detaches it") {
+      near(first.frame, floating) && near(second.frame, screen)
+    }
+    try send(123, to: first)
+    try waitFor("snapping a floating window rejoins the layout") {
+      near(first.frame, left) && near(second.frame, right)
+    }
     DispatchQueue.main.sync { third.makeKeyAndOrderFront(nil) }
     try waitFor("third window splits remaining space") {
       near(first.frame, left) && near(second.frame, upper) && near(third.frame, lower)
@@ -167,32 +186,20 @@ func exercise() throws {
     }
     DispatchQueue.main.sync { third.close() }
     try waitFor("closing restores columns") { near(first.frame, left) && near(second.frame, right) }
-    DispatchQueue.main.sync { first.makeKeyAndOrderFront(nil) }
-    try waitFor("refocus first") { first.isKeyWindow }
-    let columns = DispatchQueue.main.sync {
-      screen.divided(atDistance: left.width - 80, from: .minXEdge)
-    }
-    try edit(first, to: columns.slice)
-    try waitFor("resizing one column moves the shared edge") {
-      near(first.frame, columns.slice) && near(second.frame, columns.remainder)
-    }
-    let floating = columns.slice.offsetBy(dx: 100, dy: 0)
-    try edit(first, to: floating)
-    try waitFor("moving a window detaches it") {
-      near(first.frame, floating) && near(second.frame, screen)
-    }
-    try send(123, to: first)
-    try waitFor("snapping a floating window rejoins the layout") {
-      near(first.frame, left) && near(second.frame, right)
-    }
     DispatchQueue.main.sync { second.miniaturize(nil) }
-    try waitFor("minimizing reclaims space") { near(first.frame, screen) }
+    try waitFor("minimizing reclaims space") {
+      second.isMiniaturized && near(first.frame, screen)
+    }
     DispatchQueue.main.sync { second.deminiaturize(nil) }
     try waitFor("restoring recovers columns") {
-      near(first.frame, left) && near(second.frame, right)
+      !second.isMiniaturized && near(first.frame, left) && near(second.frame, right)
     }
     DispatchQueue.main.sync { first.makeKeyAndOrderFront(nil) }
     try waitFor("focus after restoring") { first.isKeyWindow }
+    try send(126, to: first)
+    try waitFor("stacked windows use the full display width") {
+      near(first.frame, top) && near(second.frame, bottom)
+    }
     DispatchQueue.main.sync { second.minSize = NSSize(width: right.width + 60, height: 120) }
     try send(123, to: first)
     try waitFor("minimum size moves shared boundary") {
