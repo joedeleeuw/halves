@@ -29,5 +29,5 @@ echo "Packaged $linux from ${commit[1,7]}."
 
 if (( $# )); then
     pilot publish "$version" "$out/$mac" "$out/$linux" --commit "$commit" \
-        --title "Halves $version" --notes "$2" --github-cli --yes
+        --title "Halves $version" --notes "$2" --yes
 fi
