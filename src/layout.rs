@@ -20,6 +20,7 @@ pub struct Frame {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
 pub struct Minimum {
     pub width: f64,
     pub height: f64,
@@ -45,6 +46,24 @@ enum Axis {
     Down,
 }
 
+#[repr(C)]
+struct Split {
+    first: Frame,
+    second: Frame,
+    fits: bool,
+}
+
+unsafe extern "C" {
+    fn halves_split(
+        area: &Frame,
+        across: bool,
+        ratio: f64,
+        first: &Minimum,
+        second: &Minimum,
+    ) -> Split;
+    fn blood_last_trap_code() -> i32;
+}
+
 impl Frame {
     fn split(
         self,
@@ -53,38 +72,14 @@ impl Frame {
         first: Minimum,
         second: Minimum,
     ) -> Option<(Self, Self)> {
-        let (length, lo, hi) = match axis {
-            Axis::Across => (self.width, first.width, self.width - second.width),
-            Axis::Down => (self.height, first.height, self.height - second.height),
-        };
-        if lo > hi {
-            return None;
-        }
-        let offset = (length * ratio).floor().clamp(lo, hi);
-        Some(match axis {
-            Axis::Across => (
-                Self {
-                    width: offset,
-                    ..self
-                },
-                Self {
-                    x: self.x + offset,
-                    width: length - offset,
-                    ..self
-                },
-            ),
-            Axis::Down => (
-                Self {
-                    height: offset,
-                    ..self
-                },
-                Self {
-                    y: self.y + offset,
-                    height: length - offset,
-                    ..self
-                },
-            ),
-        })
+        let split =
+            unsafe { halves_split(&self, matches!(axis, Axis::Across), ratio, &first, &second) };
+        assert_eq!(
+            unsafe { blood_last_trap_code() },
+            0,
+            "Blood window split trapped"
+        );
+        split.fits.then_some((split.first, split.second))
     }
 
     pub fn half(self, side: Half, minimum: Minimum) -> Option<Self> {
