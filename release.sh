@@ -34,7 +34,7 @@ files=("$mac" Halves.zip "$linux" Halves-linux-x86_64.tar.gz)
 )
 
 if (( $# )); then
-    git push origin "$commit:refs/tags/$tag"
+    git push origin "${commit}:refs/tags/$tag"
     notes=${2:A}
     cd "$out"
     gh release create "$tag" --verify-tag --title "Halves $version" --notes-file "$notes" "${files[@]}" SHA256SUMS
