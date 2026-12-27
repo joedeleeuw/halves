@@ -1,42 +1,84 @@
 # Halves
 
-Use ⌘←, ⌘→, ⌘↑ and ⌘↓ to place the focused window on the left, right, top or bottom of the display.
+Press ⌘ and an arrow key to move the current window to that half of the screen.
+
+[Download for Mac](https://github.com/joedeleeuw/halves/releases/latest/download/Halves.zip) · [Download for Linux](https://github.com/joedeleeuw/halves/releases/latest/download/Halves-linux-x86_64.tar.gz)
 
 ## Mac
 
-Open Halves on Apple silicon with macOS 27 or later. On first launch, a guide opens beside System Settings. Drag the Halves icon from the guide into the app list, or select Halves if it’s already there. Approve window control in macOS. On macOS 27.3 and 27.4, the pane is called **System & App Protection Override**. The guide closes when access is granted.
+Requires Apple silicon and macOS 27 or later. Unzip the download, move Halves to Applications and open it.
 
-Right-click the Halves menu bar icon and choose **Allow Accessibility Access…** to reopen the guide. Click the menu bar icon to pick a mode. Right-click for the same choices by name, **Open at Login** and **Quit Halves**.
+The first time you open Halves, a guide appears next to System Settings. Drag Halves into the list or select it if it’s already there, then allow it to move and resize windows. On macOS 27.3 and 27.4, Apple calls this **System & App Protection Override**.
 
-- **Keyboard** gives ⌘ and the arrows back to your apps.
-- **Snap** moves just the focused window. This is the default.
-- **Auto** tiles ordinary resizable windows on each display. Snap one left and the next window opens on the right. A third splits the right side. Drag a window out to float it, then snap it to rejoin. Resize a shared edge to adjust the split.
+Halves starts in Snap. Click the menu bar icon to switch modes.
 
-Run one automatic tiler at a time. Auto uses the macOS Accessibility API and the private `_AXUIElementGetWindow` symbol to match windows on the visible desktop.
+| Mode | What happens |
+| --- | --- |
+| Snap | ⌘← moves the window to the left half. ⌘→, ⌘↑ and ⌘↓ work the same way. Other windows stay put. |
+| Auto | Snap a window to the left. The next window opens on the right. A third splits the right side. |
+| Keyboard | ⌘ and the arrow keys move the cursor through text again. |
 
-Blood runs Snap and Auto, including layouts for each display and Space, shared edges and window size limits. Rune handles the menu bar and panel. Cargo builds the tiling engine as a static library with the Blood version pinned in `tiling/package.blood`.
+In Snap, two windows can overlap. In Auto, drag the edge between two windows to resize both. Drag a window out to float it and snap it again to put it back. Quit other automatic tilers before using Auto.
 
-With Xcode, Rust and [Blood](https://github.com/anomalyco/blood#get-started) installed, `./build.sh` signs with an Apple Development identity and opens the app in `~/Applications`. Run `cargo build --release --locked && smoke/run.sh` with Halves quit and the terminal granted Accessibility. The smoke limits placement to its own temporary windows.
-
-Use `./build.sh --release <notary-profile>` with Homebrew Rust, a Developer ID Application certificate and a saved notarytool profile to produce a notarized app and ZIP in `build/release`.
+Right-click the menu bar icon for **Open at Login** and **Quit Halves**. If you still need to grant access, **Allow Accessibility Access…** reopens the guide.
 
 ## Linux
 
-Run `./linux/install` as your desktop user in a Wayland session on x86-64 COSMIC or Hyprland 0.57. The installer needs Python 3, systemd user services, keyboard read access and permission to write to `/dev/uinput`. COSMIC also needs curl, a C compiler, pkg-config, wayland-scanner, Wayland client headers and wayland-protocols.
+Requires x86-64, Wayland and either COSMIC or Hyprland 0.57. Use Command on an Apple or Adv360 Pro keyboard and Alt on a PC keyboard.
 
-Halves installs a checksum-verified [xremap](https://github.com/xremap/xremap) binary under `~/.local/share/halves`. It saves and disables Toshy startup entries. Run `halves restore` to stop Halves and restore the previous services and login entries.
+Extract the download and run `./linux/install` as your desktop user. The installer verifies the [xremap](https://github.com/xremap/xremap) checksum, installs it in `~/.local/share/halves` and disables Toshy at startup. Run `halves restore` to stop Halves and restore the previous services and login entries.
 
-Use the Command key on Apple and Adv360 Pro keyboards, or Alt on a PC keyboard. Copy and paste use Ctrl+C and Ctrl+V in desktop apps and Ctrl+Shift+C and Ctrl+Shift+V in terminals. Physical Ctrl+C still interrupts a terminal command.
-
-| Command | What changes |
+| Command | What it does |
 | --- | --- |
-| `halves status` | Shows the current mode, including the live tiling state of visible COSMIC workspaces. |
-| `halves keyboard` | Restores Mac-style line and document navigation. Other keyboard shortcuts stay active. |
-| `halves snap` | Floats and sizes the selected window on Hyprland. Sets visible COSMIC workspaces to floating. Each Command+arrow chooses one half, even after another snap. |
-| `halves auto` | Returns the selected window to Hyprland tiling on the next Command+arrow. Enables tiling on visible COSMIC workspaces. Arrows move tiles using the desktop's layout. |
+| `halves status` | Shows the current mode and the tiling state of visible COSMIC workspaces. |
+| `halves snap` | Floats the selected window on Hyprland. Sets visible COSMIC workspaces to floating. |
+| `halves auto` | Returns the selected window to Hyprland tiling on the next Command + arrow. Enables tiling on visible COSMIC workspaces. |
+| `halves keyboard` | Restores text navigation and keeps the other Mac shortcuts. |
 
-On COSMIC, bind Super+Alt+each arrow to the corresponding Move action. Halves follows the focused window's workspace. In floating mode it resets the previous snap with a maximize request immediately before Move. Tiled workspaces use Move directly. Halves leaves workspace settings alone at login.
+On COSMIC, bind Super + Alt + each arrow to the corresponding Move action. In Snap, each press selects a half. In Auto, the arrows move tiles.
 
-On COSMIC, Halves enables input commands on xremap's user-only socket so it can send Move while Command is held.
+<details>
+<summary>Linux requirements and shortcuts</summary>
 
-The Linux smokes use a private virtual keyboard with exclusive output capture. Set `PYTHON` to a Python interpreter with evdev and run `linux/smoke/run` (requires GTK 3 and PyGObject) and `linux/smoke/terminal` (COSMIC Terminal or foot). On COSMIC, `linux/smoke/cosmic` checks window positions and native tiling in a separate desktop using Xvfb, xdotool and the system Python with evdev and PyGObject. On Hyprland, `linux/smoke/hypr` checks terminal shortcuts and geometry in a separate nested session.
+You need Python 3, systemd user services, keyboard read access and write access to `/dev/uinput`. COSMIC also needs curl, a C compiler, pkg-config, wayland-scanner, Wayland client headers and wayland-protocols.
+
+Command+C and Command+V send Ctrl+C and Ctrl+V in apps and Ctrl+Shift+C and Ctrl+Shift+V in terminals. Physical Ctrl+C still interrupts a command.
+
+On COSMIC, Halves follows the focused window’s workspace. In floating mode, each snap resets the previous split with a maximize request before Move. Halves sends Move through xremap’s user-only socket and leaves workspace settings alone at login.
+
+</details>
+
+## Build
+
+The Mac app uses [Rune](https://github.com/anomalyco/rune) for the menu bar and panels. [Blood](https://github.com/anomalyco/blood#get-started) handles Snap and Auto across displays and Spaces. Cargo builds the tiling library with the compiler pinned in `tiling/package.blood`. Auto uses macOS Accessibility and the private `_AXUIElementGetWindow` symbol to identify windows.
+
+Install Xcode, Rust, Blood and an Apple Development certificate. Run `./build.sh` to build, sign and open Halves in `~/Applications`.
+
+<details>
+<summary>Run the window and keyboard checks</summary>
+
+On Mac, quit Halves and give your terminal Accessibility access. The checks only move temporary windows.
+
+```sh
+cargo build --release --locked
+smoke/run.sh
+```
+
+The Linux checks use a private virtual keyboard and require `PYTHON` to point to an interpreter with evdev. Run `linux/smoke/run` with GTK 3 and PyGObject and `linux/smoke/terminal` with COSMIC Terminal or foot.
+
+For a separate desktop session, run `linux/smoke/cosmic` with Xvfb, xdotool and system Python with evdev, or `linux/smoke/hypr` on Hyprland.
+
+</details>
+
+## Release
+
+Start with a clean checkout, Homebrew Rust, a Developer ID Application certificate and a saved notarytool profile. Set `NOTARY_PROFILE` to the profile name.
+
+```sh
+./build.sh --release "$NOTARY_PROFILE"
+./release.sh
+```
+
+The first command signs and notarizes the Mac app. The second verifies it and packages both downloads and `SHA256SUMS` in `build/release`.
+
+Put the notes in `build/notes.md`. Run `./release.sh --publish build/notes.md` to tag the commit and publish the files with the GitHub CLI. The tag comes from the app version in `Info.plist`, e.g. `v2.2`.
