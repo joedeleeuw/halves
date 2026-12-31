@@ -14,6 +14,7 @@ out=build/release
 mac="Halves-$version.zip"
 linux="Halves-$version-linux-x86_64.tar.gz"
 
+rm -f "$out/production.json"
 unpacked=$(mktemp -d)
 trap 'rm -rf "$unpacked"' EXIT
 ditto -x -k "$out/$mac" "$unpacked"
@@ -27,7 +28,8 @@ echo "Verified Halves $version for Mac. The app is signed and notarized."
 git archive --format=tar.gz --prefix="Halves-$version/" -o "$out/$linux" "$commit" README.md linux
 echo "Packaged $linux from ${commit[1,7]}."
 
+printf '{"version":"%s","commit":"%s","files":["%s","%s"]}\n' "$version" "$commit" "$mac" "$linux" > "$out/production.json"
+
 if (( $# )); then
-    pilot publish "$version" "$out/$mac" "$out/$linux" --commit "$commit" \
-        --title "Halves $version" --notes "$2" --yes
+    pilot release production --notes "$2" --yes
 fi

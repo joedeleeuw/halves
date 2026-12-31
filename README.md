@@ -83,6 +83,6 @@ The first command signs and notarizes the Mac app. The second verifies it and pa
 
 To publish, install [pilot](https://go.marshaller.app/pilot/install.sh) with Node 24 or later. Run `pilot login` once on this Mac and click Connect in the browser.
 
-Push the release commit, put the notes in `build/notes.md` and run `./release.sh --publish build/notes.md`.
+Push the release commit. Run `pilot release` to preview the files from `./release.sh`. Save your notes in `build/notes.md` and run `pilot release production --notes build/notes.md`. To package and publish in one step, run `./release.sh --publish build/notes.md`.
 
 `pilot` uploads the Mac and Linux files from this Mac. Mobile Release Party checks the uploads, tags the commit with the version from `Info.plist` and publishes the GitHub release. Each release includes versioned and fixed download names and `SHA256SUMS`.
